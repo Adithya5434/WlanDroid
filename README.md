@@ -85,6 +85,7 @@ app/src/main/java/dev/adi/wlandroid/
 ```bash
 ./gradlew test
 ```
+> **Note:** This project was built with the help of AI tools throughout development — from writing code to drafting documentation.
 
 ## License
 
