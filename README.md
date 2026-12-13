@@ -30,7 +30,7 @@
 | Android | 8.0 (API 26) or newer |
 | Compile SDK | API 36 |
 | Target SDK | API 35 |
-| JDK | 17 |
+| JDK | 21 |
 
 Built with Gradle Kotlin DSL and the Gradle wrapper.
 
