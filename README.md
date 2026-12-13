@@ -87,6 +87,12 @@ app/src/main/java/dev/adi/wlandroid/
 ```
 > **Note:** This project was built with the help of AI tools throughout development — from writing code to drafting documentation.
 
+## Screenshots
+
+| Scanner | Tools | Network |
+|---|---|---|
+| <img src="screenshots/scanner.jpg" width="250"> | <img src="screenshots/tools.jpg" width="250"> | <img src="screenshots/network.jpg" width="250"> |
+
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
