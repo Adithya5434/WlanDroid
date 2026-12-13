@@ -1,0 +1,6 @@
+-keep class dev.adi.wlandroid.data.local.** { *; }
+-keep class dev.adi.wlandroid.core.model.** { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.codehaus.mojo.animal_sniffer.IgnoreJRERequirement
