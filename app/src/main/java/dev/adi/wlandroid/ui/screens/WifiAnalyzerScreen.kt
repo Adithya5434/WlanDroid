@@ -1,11 +1,9 @@
 package dev.adi.wlandroid.ui.screens
 
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import android.graphics.RectF
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,9 +22,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.WifiFind
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -42,37 +47,39 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.adi.wlandroid.AppContainer
 import dev.adi.wlandroid.core.model.WifiAccessPoint
 import dev.adi.wlandroid.core.model.WifiStatus
 import dev.adi.wlandroid.core.network.NetworkInfoProvider
+import dev.adi.wlandroid.ui.components.EmptyStateCard
 import dev.adi.wlandroid.ui.components.KeyValueRow
 import dev.adi.wlandroid.ui.components.NetCard
 import dev.adi.wlandroid.ui.components.StatusPill
+import dev.adi.wlandroid.ui.components.copyToClipboard
 import dev.adi.wlandroid.ui.theme.NetColors
 import kotlinx.coroutines.delay
 
 @Composable
 fun WifiAnalyzerScreen(container: AppContainer) {
+    val context = LocalContext.current
     val stateHolder = container.stateHolder
     val st by stateHolder.wifiState.collectAsState()
-
-    val permLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        stateHolder.refreshWifiAndInterfaces(triggerScan = true)
-    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -95,38 +102,11 @@ fun WifiAnalyzerScreen(container: AppContainer) {
                 Text("Network Info")
             }
             SegmentedButton(selected = st.selectedTab == 1, onClick = { stateHolder.setWifiTab(1) }, shape = SegmentedButtonDefaults.itemShape(1, 2)) {
-                Text("Wi-Fi & APs")
+                Text("Wi-Fi")
             }
         }
 
         Spacer(Modifier.height(10.dp))
-
-        if (!st.hasPermission && st.selectedTab == 1) {
-            NetCard(borderColor = NetColors.Amber) {
-                Text("Wi-Fi / Location Permission Needed", color = NetColors.Amber, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Android requires Nearby Wi-Fi / Location permission to read your SSID, BSSID, and nearby access point list.",
-                    color = NetColors.TextSecondary,
-                    fontSize = 12.sp
-                )
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = {
-                        val perms = buildList {
-                            add(Manifest.permission.ACCESS_FINE_LOCATION)
-                            add(Manifest.permission.READ_PHONE_STATE)
-                            if (Build.VERSION.SDK_INT >= 33) {
-                                add(Manifest.permission.NEARBY_WIFI_DEVICES)
-                            }
-                        }.toTypedArray()
-                        permLauncher.launch(perms)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = NetColors.Cyan, contentColor = NetColors.OnAccent)
-                ) { Text("Grant Permissions") }
-            }
-            Spacer(Modifier.height(10.dp))
-        }
 
         if (st.selectedTab == 1) {
             val wifiStatus = st.wifiStatus
@@ -142,32 +122,87 @@ fun WifiAnalyzerScreen(container: AppContainer) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text(wifiStatus.ssid, color = NetColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = wifiStatus.ssid,
+                                        color = NetColors.TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 17.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (wifiStatus.isHiddenSsid) {
+                                        StatusPill(
+                                            text = "Hidden",
+                                            textColor = NetColors.Amber,
+                                            containerColor = NetColors.AmberDim
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = "${wifiStatus.bandLabel} • Ch ${wifiStatus.channel} (${wifiStatus.frequencyMhz} MHz)",
+                                    text = "${wifiStatus.bandLabel} • Ch ${wifiStatus.channel} (${wifiStatus.frequencyMhz} MHz) • ${wifiStatus.channelWidthLabel}",
                                     color = NetColors.Cyan,
                                     fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace
                                 )
                             }
-                            StatusPill("${wifiStatus.rssiDbm} dBm")
+                            StatusPill(
+                                text = "${wifiStatus.rssiDbm} dBm",
+                                textColor = when {
+                                    wifiStatus.rssiDbm >= -60 -> NetColors.Emerald
+                                    wifiStatus.rssiDbm >= -75 -> NetColors.Amber
+                                    else -> NetColors.Rose
+                                },
+                                containerColor = when {
+                                    wifiStatus.rssiDbm >= -60 -> NetColors.EmeraldDim
+                                    wifiStatus.rssiDbm >= -75 -> NetColors.AmberDim
+                                    else -> NetColors.RoseDim
+                                }
+                            )
                         }
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
+                        KeyValueRow("Signal Quality", wifiStatus.signalQuality)
                         KeyValueRow("Standard", wifiStatus.standardLabel)
-                        KeyValueRow("Link Speed (Rx / Tx)", "${wifiStatus.rxLinkSpeedMbps} / ${wifiStatus.txLinkSpeedMbps} Mbps")
-                        KeyValueRow("BSSID", wifiStatus.bssid ?: "--", copyable = true)
-                        KeyValueRow("Local IP", wifiStatus.ipAddress ?: "--", copyable = true)
-                        KeyValueRow("Gateway", wifiStatus.gatewayIp ?: "--", copyable = true)
-                        if (st.hasPermission) {
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedButton(
-                                onClick = { stateHolder.refreshWifiAndInterfaces(triggerScan = true) },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Scan Nearby Access Points")
-                            }
+                        KeyValueRow("Security", wifiStatus.securityLabel)
+                        KeyValueRow("Channel Width", wifiStatus.channelWidthLabel)
+                        wifiStatus.bssidVendor?.let { vendor ->
+                            KeyValueRow("Router Vendor", vendor, valueColor = NetColors.Cyan, copyable = true)
                         }
+                        KeyValueRow("BSSID", wifiStatus.bssid ?: "--", copyable = !wifiStatus.bssid.isNullOrBlank())
+                        val maxSuffix = if (wifiStatus.maxRxLinkSpeedMbps != null && wifiStatus.maxTxLinkSpeedMbps != null) {
+                            " (Max ${wifiStatus.maxRxLinkSpeedMbps}/${wifiStatus.maxTxLinkSpeedMbps})"
+                        } else ""
+                        KeyValueRow(
+                            "Link Speed (Rx / Tx)",
+                            "${wifiStatus.rxLinkSpeedMbps} / ${wifiStatus.txLinkSpeedMbps} Mbps$maxSuffix"
+                        )
+                        KeyValueRow("Local IPv4", wifiStatus.ipAddress ?: "--", copyable = !wifiStatus.ipAddress.isNullOrBlank())
+                        wifiStatus.ipv6Address?.let { v6 ->
+                            KeyValueRow("IPv6", v6, copyable = true)
+                        }
+                        KeyValueRow("Subnet Mask", wifiStatus.subnetMask ?: "--", copyable = !wifiStatus.subnetMask.isNullOrBlank())
+                        KeyValueRow("Gateway", wifiStatus.gatewayIp ?: "--", copyable = !wifiStatus.gatewayIp.isNullOrBlank())
+                        wifiStatus.dhcpServerIp?.let { dhcp ->
+                            KeyValueRow("DHCP Server", dhcp, copyable = true)
+                        }
+                        wifiStatus.leaseDurationSec?.let { lease ->
+                            KeyValueRow("DHCP Lease", formatLeaseDuration(lease))
+                        }
+                        KeyValueRow(
+                            "DNS Servers",
+                            wifiStatus.dnsServers.joinToString(", ").ifEmpty { "--" },
+                            copyable = wifiStatus.dnsServers.isNotEmpty()
+                        )
+                        KeyValueRow(
+                            "Device MAC",
+                            wifiStatus.deviceMacAddress ?: "--",
+                            copyable = !wifiStatus.deviceMacAddress.isNullOrBlank() &&
+                                !wifiStatus.deviceMacAddress.startsWith("Randomized")
+                        )
                     }
                 }
 
@@ -179,34 +214,118 @@ fun WifiAnalyzerScreen(container: AppContainer) {
                 }
 
                 item {
-                    Text(
-                        text = "Nearby Access Points (${st.accessPoints.size})",
-                        color = NetColors.TextSecondary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Nearby Access Points (${st.accessPoints.size})",
+                            color = NetColors.TextSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FilledTonalButton(
+                            onClick = { stateHolder.refreshWifiAndInterfaces(triggerScan = true) },
+                            enabled = st.hasPermission,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Rescan", fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                if (st.accessPoints.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Default.WifiFind,
+                            title = if (st.hasPermission) "No Nearby Access Points Found" else "Permissions Needed",
+                            subtitle = if (st.hasPermission) {
+                                "Tap Rescan above to scan nearby Wi-Fi networks."
+                            } else {
+                                "Grant Wi-Fi / Location permissions in Settings to discover nearby access points and MAC vendors."
+                            }
+                        )
+                    }
                 }
 
                 itemsIndexed(st.accessPoints, key = { idx, ap -> "${idx}_${ap.bssid}_${ap.frequencyMhz}" }) { _, ap ->
-                    NetCard {
+                    NetCard(
+                        modifier = Modifier.clickable {
+                            if (ap.bssid.isNotBlank()) copyToClipboard(context, "AP BSSID", ap.bssid)
+                        }
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(ap.ssid, color = NetColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = ap.ssid,
+                                    color = NetColors.TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 Text(
                                     text = "Ch ${ap.channel} (${ap.bandLabel}, ${ap.channelWidthMhz}MHz) • ${ap.security} • ${ap.standardLabel}",
                                     color = NetColors.TextSecondary,
                                     fontSize = 11.sp
                                 )
-                                Text(ap.bssid, color = NetColors.TextMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                Spacer(Modifier.height(3.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Router,
+                                        contentDescription = null,
+                                        tint = if (ap.vendor != null) NetColors.Cyan else NetColors.TextMuted,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = ap.vendor ?: "Unknown Vendor",
+                                        color = if (ap.vendor != null) NetColors.Cyan else NetColors.TextMuted,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (ap.vendor != null) FontWeight.Medium else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = ap.bssid.ifBlank { "--" },
+                                        color = NetColors.TextMuted,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                    if (ap.bssid.isNotBlank()) {
+                                        IconButton(
+                                            onClick = { copyToClipboard(context, "AP BSSID", ap.bssid) },
+                                            modifier = Modifier.size(20.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ContentCopy,
+                                                contentDescription = "Copy BSSID",
+                                                tint = NetColors.TextMuted,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             StatusPill(
                                 text = "${ap.rssiDbm} dBm",
-                                textColor = if (ap.rssiDbm >= -65) NetColors.Emerald else NetColors.Amber,
-                                containerColor = if (ap.rssiDbm >= -65) NetColors.EmeraldDim else NetColors.AmberDim
+                                textColor = if (ap.rssiDbm >= -65) NetColors.Emerald else if (ap.rssiDbm >= -78) NetColors.Amber else NetColors.Rose,
+                                containerColor = if (ap.rssiDbm >= -65) NetColors.EmeraldDim else if (ap.rssiDbm >= -78) NetColors.AmberDim else NetColors.RoseDim
                             )
                         }
                     }
@@ -324,6 +443,17 @@ fun WifiAnalyzerScreen(container: AppContainer) {
     }
 }
 
+private fun formatLeaseDuration(seconds: Int): String {
+    val hrs = seconds / 3600
+    val mins = (seconds % 3600) / 60
+    return when {
+        hrs > 0 && mins > 0 -> "${hrs}h ${mins}m ($seconds s)"
+        hrs > 0 -> "${hrs}h ($seconds s)"
+        mins > 0 -> "${mins}m ($seconds s)"
+        else -> "$seconds s"
+    }
+}
+
 private val channels24Ghz = (1..14).toList()
 private val channels5Ghz = listOf(36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165)
 
@@ -365,8 +495,9 @@ private fun WifiChannelsVisualizerCard(
                         channel = wifiStatus.channel,
                         bandLabel = wifiStatus.bandLabel,
                         channelWidthMhz = 20,
-                        security = wifiStatus.standardLabel,
-                        standardLabel = wifiStatus.standardLabel
+                        security = wifiStatus.securityLabel,
+                        standardLabel = wifiStatus.standardLabel,
+                        vendor = wifiStatus.bssidVendor
                     )
                 )
             }
@@ -395,6 +526,7 @@ private fun WifiChannelsVisualizerCard(
     val axisTextArgb = NetColors.TextSecondary.toArgb()
     val cyanColor = NetColors.Cyan
     val emeraldColor = NetColors.Emerald
+    val surfaceBgColor = NetColors.Surface
     val highlightArgb = NetColors.TextPrimary.toArgb()
 
     val countsByCh = remember(combinedAps, channelsAxis) {
@@ -443,12 +575,12 @@ private fun WifiChannelsVisualizerCard(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(178.dp)
+                .height(210.dp)
         ) {
-            val leftPad = 36.dp.toPx()
-            val rightPad = 14.dp.toPx()
-            val topPad = 16.dp.toPx()
-            val bottomPad = 24.dp.toPx()
+            val leftPad = 38.dp.toPx()
+            val rightPad = 18.dp.toPx()
+            val topPad = 26.dp.toPx()
+            val bottomPad = 28.dp.toPx()
             val plotW = (size.width - leftPad - rightPad).coerceAtLeast(10f)
             val plotH = (size.height - topPad - bottomPad).coerceAtLeast(10f)
             val bottomY = topPad + plotH
@@ -502,93 +634,192 @@ private fun WifiChannelsVisualizerCard(
                 }
             }
 
-            // Channel baseline & ticks for ALL channels in the selected band
+            // Channel baseline & collision-free ticks
             val tickPaint = android.graphics.Paint().apply {
                 color = axisTextArgb
                 textSize = 9f * density
                 textAlign = android.graphics.Paint.Align.CENTER
                 isAntiAlias = true
             }
-            channelsAxis.forEachIndexed { idx, ch ->
+            var lastTickRightX = Float.NEGATIVE_INFINITY
+            val minTickGap = 6.dp.toPx()
+
+            channelsAxis.forEach { ch ->
                 val x = xForChannel(ch.toFloat())
                 val isPrimary24 = selectedBand == "2.4 GHz" && ch in setOf(1, 6, 11)
-                val showLabel = when (selectedBand) {
-                    "2.4 GHz" -> true
-                    else -> idx % 3 == 0 || ch == wifiStatus.channel || (countsByCh[ch] ?: 0) > 0
-                }
+                val isCurrentCh = wifiStatus.isConnected && wifiStatus.bandLabel == selectedBand && wifiStatus.channel == ch
                 drawLine(
-                    color = if (isPrimary24) cyanColor.copy(alpha = 0.45f) else gridColor.copy(alpha = 0.6f),
-                    start = Offset(x, bottomY - if (isPrimary24) 5.dp.toPx() else 2.dp.toPx()),
+                    color = when {
+                        isCurrentCh -> cyanColor
+                        isPrimary24 -> cyanColor.copy(alpha = 0.45f)
+                        else -> gridColor.copy(alpha = 0.6f)
+                    },
+                    start = Offset(x, bottomY - if (isPrimary24 || isCurrentCh) 5.dp.toPx() else 2.dp.toPx()),
                     end = Offset(x, bottomY + 3.dp.toPx()),
-                    strokeWidth = if (isPrimary24) 1.5.dp.toPx() else 1f
+                    strokeWidth = if (isPrimary24 || isCurrentCh) 1.5.dp.toPx() else 1f
                 )
-                if (showLabel) {
+
+                val textStr = ch.toString()
+                val textHalfW = tickPaint.measureText(textStr) / 2f
+                val leftEdge = x - textHalfW
+                if (leftEdge >= lastTickRightX + minTickGap) {
+                    tickPaint.color = if (isCurrentCh) cyanColor.toArgb() else axisTextArgb
                     drawContext.canvas.nativeCanvas.drawText(
-                        ch.toString(),
+                        textStr,
                         x,
-                        bottomY + 14.dp.toPx(),
+                        bottomY + 15.dp.toPx(),
                         tickPaint
+                    )
+                    lastTickRightX = x + textHalfW
+                }
+            }
+
+            // Draw parabolic RF spectrum curves clipped neatly to the plot area
+            clipRect(left = leftPad, top = topPad - 2.dp.toPx(), right = leftPad + plotW, bottom = bottomY) {
+                combinedAps.forEachIndexed { idx, ap ->
+                    val apColor = paletteColors[idx % paletteColors.size]
+                    val isConnectedAp = wifiStatus.isConnected &&
+                        wifiStatus.channel == ap.channel &&
+                        (ap.ssid == wifiStatus.ssid || (!wifiStatus.bssid.isNullOrBlank() && ap.bssid.equals(wifiStatus.bssid, ignoreCase = true)))
+
+                    val halfSpanCh = when {
+                        selectedBand == "2.4 GHz" -> if (ap.channelWidthMhz >= 40) 4f else 2f
+                        ap.channelWidthMhz >= 160 -> 14f
+                        ap.channelWidthMhz >= 80 -> 6f
+                        ap.channelWidthMhz >= 40 -> 3f
+                        else -> 2f
+                    }
+
+                    val centerX = xForChannel(ap.channel.toFloat())
+                    val leftX = xForChannel(ap.channel - halfSpanCh).coerceAtLeast(leftPad)
+                    val rightX = xForChannel(ap.channel + halfSpanCh).coerceAtMost(leftPad + plotW)
+
+                    val clampedRssi = ap.rssiDbm.coerceIn(-98, -32)
+                    val peakY = topPad + ((-clampedRssi - 30).toFloat() / 70f) * plotH
+                    val controlY = 2f * peakY - bottomY
+
+                    val fillPath = Path().apply {
+                        moveTo(leftX, bottomY)
+                        quadraticTo(centerX, controlY, rightX, bottomY)
+                        close()
+                    }
+                    val strokePath = Path().apply {
+                        moveTo(leftX, bottomY)
+                        quadraticTo(centerX, controlY, rightX, bottomY)
+                    }
+
+                    drawPath(
+                        path = fillPath,
+                        color = apColor.copy(alpha = if (isConnectedAp) 0.28f else 0.13f)
+                    )
+                    drawPath(
+                        path = strokePath,
+                        color = apColor,
+                        style = Stroke(width = if (isConnectedAp) 2.5.dp.toPx() else 1.5.dp.toPx(), cap = StrokeCap.Round)
                     )
                 }
             }
 
-            // Draw parabolic RF spectrum curves for each AP
+            // Place collision-free peak labels on top of curves (skip if colliding rather than overlapping!)
             val ssidPaint = android.graphics.Paint().apply {
                 color = highlightArgb
                 textSize = 9.5f * density
                 textAlign = android.graphics.Paint.Align.CENTER
                 isAntiAlias = true
             }
-            combinedAps.forEachIndexed { idx, ap ->
+            val placedLabelBoxes = mutableListOf<RectF>()
+            val pillH = 14.dp.toPx()
+            val pillPadX = 5.dp.toPx()
+            val candidateOffsets = listOf(-6.dp.toPx(), -22.dp.toPx(), 14.dp.toPx(), -38.dp.toPx())
+
+            // Draw connected AP first so it always wins label placement
+            val labelOrder = combinedAps.mapIndexed { idx, ap -> idx to ap }
+                .sortedByDescending { (_, ap) ->
+                    wifiStatus.isConnected && wifiStatus.channel == ap.channel &&
+                        (ap.ssid == wifiStatus.ssid || (!wifiStatus.bssid.isNullOrBlank() && ap.bssid.equals(wifiStatus.bssid, ignoreCase = true)))
+                }
+
+            labelOrder.forEach { (idx, ap) ->
                 val apColor = paletteColors[idx % paletteColors.size]
                 val isConnectedAp = wifiStatus.isConnected &&
                     wifiStatus.channel == ap.channel &&
                     (ap.ssid == wifiStatus.ssid || (!wifiStatus.bssid.isNullOrBlank() && ap.bssid.equals(wifiStatus.bssid, ignoreCase = true)))
 
-                val halfSpanCh = when {
-                    selectedBand == "2.4 GHz" -> if (ap.channelWidthMhz >= 40) 4f else 2f
-                    ap.channelWidthMhz >= 160 -> 14f
-                    ap.channelWidthMhz >= 80 -> 6f
-                    ap.channelWidthMhz >= 40 -> 3f
-                    else -> 2f
-                }
-
+                val labelText = if (isConnectedAp) "*${ap.ssid.take(11)}" else ap.ssid.take(11)
+                val textW = ssidPaint.measureText(labelText)
+                val pillW = textW + pillPadX * 2f
                 val centerX = xForChannel(ap.channel.toFloat())
-                val leftX = xForChannel(ap.channel - halfSpanCh).coerceAtLeast(leftPad)
-                val rightX = xForChannel(ap.channel + halfSpanCh).coerceAtMost(leftPad + plotW)
+                    .coerceIn(leftPad + pillW / 2f, leftPad + plotW - pillW / 2f)
 
                 val clampedRssi = ap.rssiDbm.coerceIn(-98, -32)
                 val peakY = topPad + ((-clampedRssi - 30).toFloat() / 70f) * plotH
-                val controlY = 2f * peakY - bottomY
 
-                val fillPath = Path().apply {
-                    moveTo(leftX, bottomY)
-                    quadraticTo(centerX, controlY, rightX, bottomY)
-                    close()
+                var chosenRect: RectF? = null
+                for (yOff in candidateOffsets) {
+                    val baseY = (peakY + yOff).coerceIn(pillH, bottomY - 4.dp.toPx())
+                    val rect = RectF(
+                        centerX - pillW / 2f - 2.dp.toPx(),
+                        baseY - pillH,
+                        centerX + pillW / 2f + 2.dp.toPx(),
+                        baseY + 2.dp.toPx()
+                    )
+                    if (placedLabelBoxes.none { RectF.intersects(it, rect) }) {
+                        chosenRect = rect
+                        break
+                    }
                 }
-                val strokePath = Path().apply {
-                    moveTo(leftX, bottomY)
-                    quadraticTo(centerX, controlY, rightX, bottomY)
-                }
 
-                drawPath(
-                    path = fillPath,
-                    color = apColor.copy(alpha = if (isConnectedAp) 0.28f else 0.14f)
-                )
-                drawPath(
-                    path = strokePath,
-                    color = apColor,
-                    style = Stroke(width = if (isConnectedAp) 2.5.dp.toPx() else 1.6.dp.toPx(), cap = StrokeCap.Round)
-                )
-
-                if (idx < 6 || isConnectedAp) {
-                    val label = ap.ssid.take(10)
+                chosenRect?.let { rect ->
+                    placedLabelBoxes.add(rect)
+                    drawRoundRect(
+                        color = surfaceBgColor.copy(alpha = 0.88f),
+                        topLeft = Offset(rect.left + 2.dp.toPx(), rect.top),
+                        size = Size(pillW, pillH),
+                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                    )
+                    drawRoundRect(
+                        color = apColor.copy(alpha = 0.7f),
+                        topLeft = Offset(rect.left + 2.dp.toPx(), rect.top),
+                        size = Size(pillW, pillH),
+                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                        style = Stroke(width = 1.dp.toPx())
+                    )
                     drawContext.canvas.nativeCanvas.drawText(
-                        if (isConnectedAp) "*$label" else label,
+                        labelText,
                         centerX,
-                        (peakY - 4.dp.toPx()).coerceAtLeast(10.dp.toPx()),
+                        rect.top + pillH - 3.5.dp.toPx(),
                         ssidPaint
                     )
+                }
+            }
+        }
+
+        if (combinedAps.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                combinedAps.take(10).forEachIndexed { idx, ap ->
+                    val apColor = paletteColors[idx % paletteColors.size]
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(apColor)
+                        )
+                        Text(
+                            text = "${ap.ssid.take(14)} (Ch ${ap.channel}, ${ap.rssiDbm}dBm)",
+                            color = NetColors.TextSecondary,
+                            fontSize = 10.sp,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

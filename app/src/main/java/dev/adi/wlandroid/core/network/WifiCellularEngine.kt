@@ -4,7 +4,10 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.ScanResult
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.telephony.CellInfoLte
@@ -16,6 +19,9 @@ import androidx.core.content.ContextCompat
 import dev.adi.wlandroid.core.model.CellularStatus
 import dev.adi.wlandroid.core.model.WifiAccessPoint
 import dev.adi.wlandroid.core.model.WifiStatus
+import dev.adi.wlandroid.core.oui.OuiLookupEngine
+import java.net.Inet6Address
+import java.net.NetworkInterface
 
 class WifiCellularEngine(private val context: Context) {
 
@@ -36,49 +42,146 @@ class WifiCellularEngine(private val context: Context) {
         }
     }
 
+    @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
-    fun getCurrentWifiStatus(networkInfoProvider: NetworkInfoProvider): WifiStatus {
+    fun getCurrentWifiStatus(
+        networkInfoProvider: NetworkInfoProvider,
+        ouiLookup: OuiLookupEngine? = null
+    ): WifiStatus {
         val summary = networkInfoProvider.getNetworkSummary()
         val info = runCatching { wifiManager.connectionInfo }.getOrNull()
+        val dhcp = runCatching { wifiManager.dhcpInfo }.getOrNull()
         val freq = info?.frequency ?: 0
         val rawSsid = info?.ssid?.removeSurrounding("\"")
         val ssid = when {
             !rawSsid.isNullOrBlank() && rawSsid != "<unknown ssid>" -> rawSsid
             !summary.ssid.isNullOrBlank() -> summary.ssid
-            else -> "Not Connected / Permission Needed"
+            !hasWifiScanPermission() -> "Permission Needed in Settings"
+            else -> "Not Connected"
         }
-        val bssid = info?.bssid?.takeIf { it != "02:00:00:00:00:00" }
+        val bssid = info?.bssid?.takeIf { it != "02:00:00:00:00:00" && it != "00:00:00:00:00:00" }
+            ?: summary.bssid
+        val bssidVendor = resolveMacVendor(bssid, ouiLookup)
         val rssi = info?.rssi?.takeIf { it in -120..-1 } ?: -100
+        val signalPct = if (rssi <= -100) 0 else ((rssi + 100) * 100 / 65).coerceIn(0, 100)
+        val signalQual = when {
+            rssi <= -100 -> "No Signal"
+            rssi >= -55 -> "Excellent ($signalPct%)"
+            rssi >= -67 -> "Good ($signalPct%)"
+            rssi >= -78 -> "Fair ($signalPct%)"
+            else -> "Weak ($signalPct%)"
+        }
+
         val linkSpeed = info?.linkSpeed?.coerceAtLeast(0) ?: 0
-        val rxSpeed = if (Build.VERSION.SDK_INT >= 29) info?.rxLinkSpeedMbps?.coerceAtLeast(0) ?: linkSpeed else linkSpeed
-        val txSpeed = if (Build.VERSION.SDK_INT >= 29) info?.txLinkSpeedMbps?.coerceAtLeast(0) ?: linkSpeed else linkSpeed
+        val rxSpeed = if (Build.VERSION.SDK_INT >= 29) info?.rxLinkSpeedMbps?.takeIf { it >= 0 } ?: linkSpeed else linkSpeed
+        val txSpeed = if (Build.VERSION.SDK_INT >= 29) info?.txLinkSpeedMbps?.takeIf { it >= 0 } ?: linkSpeed else linkSpeed
+        val maxRx = if (Build.VERSION.SDK_INT >= 30) info?.maxSupportedRxLinkSpeedMbps?.takeIf { it > 0 } else null
+        val maxTx = if (Build.VERSION.SDK_INT >= 30) info?.maxSupportedTxLinkSpeedMbps?.takeIf { it > 0 } else null
+
         val stdLabel = if (Build.VERSION.SDK_INT >= 30) {
             wifiStandardName(info?.wifiStandard ?: ScanResult.WIFI_STANDARD_UNKNOWN)
         } else "Wi-Fi"
 
         val (channel, band) = frequencyToChannelAndBand(freq)
 
+        // Match connected BSSID against cached scanResults for channel width & security fallback
+        val matchedScan = if (hasWifiScanPermission() && !bssid.isNullOrBlank()) {
+            runCatching { wifiManager.scanResults }.getOrDefault(emptyList())
+                .firstOrNull { it.BSSID.equals(bssid, ignoreCase = true) }
+        } else null
+
+        val chWidthMhz = matchedScan?.let { scanWidthMhz(it) }
+        val channelWidthLabel = chWidthMhz?.let { "$it MHz" } ?: "Auto"
+
+        val securityLabel = resolveConnectedSecurity(info, matchedScan)
+
+        val maskFromCidr = summary.cidrPrefix.takeIf { it in 1..32 }?.let { prefix ->
+            val maskLong = (-1L shl (32 - prefix)) and 0xFFFFFFFFL
+            NetworkInfoProvider.longToIp(maskLong)
+        }
+        val subnetMask = dhcp?.netmask?.takeIf { it != 0 }?.let {
+            NetworkInfoProvider.intToIpLittleEndian(it)
+        } ?: maskFromCidr
+
+        val dhcpServer = dhcp?.serverAddress?.takeIf { it != 0 }?.let {
+            NetworkInfoProvider.intToIpLittleEndian(it)
+        }
+        val leaseSec = dhcp?.leaseDuration?.takeIf { it > 0 }
+
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val wifiIpv6 = runCatching {
+            val active = cm.activeNetwork
+            val caps = active?.let { cm.getNetworkCapabilities(it) }
+            val lp = if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                cm.getLinkProperties(active)
+            } else {
+                @Suppress("DEPRECATION")
+                cm.allNetworks.firstOrNull { net ->
+                    cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                }?.let { cm.getLinkProperties(it) }
+            }
+            lp?.linkAddresses
+                ?.mapNotNull { it.address as? Inet6Address }
+                ?.firstOrNull { !it.isLinkLocalAddress && !it.isLoopbackAddress }
+                ?.hostAddress
+                ?.substringBefore("%")
+                ?: lp?.linkAddresses
+                    ?.mapNotNull { it.address as? Inet6Address }
+                    ?.firstOrNull()
+                    ?.hostAddress
+                    ?.substringBefore("%")
+        }.getOrNull()
+
+        val hwMac = runCatching {
+            info?.macAddress?.takeIf { it != "02:00:00:00:00:00" && it.isNotBlank() }
+                ?: summary.interfaceName.takeIf { it.startsWith("wlan") }?.let { ifName ->
+                    NetworkInterface.getByName(ifName)?.hardwareAddress
+                        ?.joinToString(":") { "%02X".format(it) }
+                }
+        }.getOrNull() ?: "Randomized (Android Privacy)"
+
+        val connected = (info != null && info.networkId != -1 && freq > 0) ||
+            summary.transportLabel.startsWith("Wi-Fi")
+
         return WifiStatus(
-            isConnected = (info != null && info.networkId != -1) || summary.transportLabel == "Wi-Fi",
+            isConnected = connected,
             ssid = ssid,
             bssid = bssid,
+            bssidVendor = bssidVendor,
             rssiDbm = rssi,
+            signalPercent = signalPct,
+            signalQuality = signalQual,
             linkSpeedMbps = linkSpeed,
             rxLinkSpeedMbps = rxSpeed,
             txLinkSpeedMbps = txSpeed,
+            maxRxLinkSpeedMbps = maxRx,
+            maxTxLinkSpeedMbps = maxTx,
             frequencyMhz = freq,
             channel = channel,
             bandLabel = band,
-            channelWidthLabel = "Auto",
+            channelWidthLabel = channelWidthLabel,
             standardLabel = stdLabel,
+            securityLabel = securityLabel,
             ipAddress = summary.localIpv4.takeIf { it != "0.0.0.0" },
-            gatewayIp = summary.gatewayIp
+            subnetMask = subnetMask,
+            gatewayIp = summary.gatewayIp ?: dhcp?.gateway?.takeIf { it != 0 }?.let {
+                NetworkInfoProvider.intToIpLittleEndian(it)
+            },
+            dnsServers = summary.dnsServers,
+            dhcpServerIp = dhcpServer,
+            leaseDurationSec = leaseSec,
+            ipv6Address = wifiIpv6,
+            deviceMacAddress = hwMac,
+            isHiddenSsid = info?.hiddenSSID == true
         )
     }
 
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
-    fun scanNearbyAccessPoints(triggerFreshScan: Boolean = true): List<WifiAccessPoint> {
+    fun scanNearbyAccessPoints(
+        triggerFreshScan: Boolean = true,
+        ouiLookup: OuiLookupEngine? = null
+    ): List<WifiAccessPoint> {
         if (!hasWifiScanPermission()) return emptyList()
         if (triggerFreshScan) {
             runCatching { wifiManager.startScan() }
@@ -86,29 +189,25 @@ class WifiCellularEngine(private val context: Context) {
         val results = runCatching { wifiManager.scanResults }.getOrDefault(emptyList())
         return results.map { sr ->
             val (ch, band) = frequencyToChannelAndBand(sr.frequency)
-            val widthMhz = when (sr.channelWidth) {
-                ScanResult.CHANNEL_WIDTH_20MHZ -> 20
-                ScanResult.CHANNEL_WIDTH_40MHZ -> 40
-                ScanResult.CHANNEL_WIDTH_80MHZ -> 80
-                ScanResult.CHANNEL_WIDTH_160MHZ -> 160
-                else -> if (Build.VERSION.SDK_INT >= 33 && sr.channelWidth == ScanResult.CHANNEL_WIDTH_320MHZ) 320 else 20
-            }
+            val widthMhz = scanWidthMhz(sr)
             val std = if (Build.VERSION.SDK_INT >= 30) wifiStandardName(sr.wifiStandard) else "Wi-Fi"
             val ssidStr = if (Build.VERSION.SDK_INT >= 33) {
                 sr.wifiSsid?.toString()?.removeSurrounding("\"")?.ifBlank { "<Hidden SSID>" } ?: "<Hidden SSID>"
             } else {
                 sr.SSID?.ifBlank { "<Hidden SSID>" } ?: "<Hidden SSID>"
             }
+            val bssidStr = sr.BSSID ?: ""
             WifiAccessPoint(
                 ssid = ssidStr,
-                bssid = sr.BSSID ?: "",
+                bssid = bssidStr,
                 rssiDbm = sr.level,
                 frequencyMhz = sr.frequency,
                 channel = ch,
                 bandLabel = band,
                 channelWidthMhz = widthMhz,
                 security = parseSecurityCapabilities(sr.capabilities ?: ""),
-                standardLabel = std
+                standardLabel = std,
+                vendor = resolveMacVendor(bssidStr, ouiLookup)
             )
         }.sortedByDescending { it.rssiDbm }
     }
@@ -166,6 +265,48 @@ class WifiCellularEngine(private val context: Context) {
             signalLevel = level,
             isRoaming = roaming
         )
+    }
+
+    private fun resolveMacVendor(mac: String?, ouiLookup: OuiLookupEngine?): String? {
+        if (mac.isNullOrBlank()) return null
+        val vendor = ouiLookup?.lookupVendor(mac)
+        if (!vendor.isNullOrBlank()) return vendor
+        val hex = mac.replace(":", "").replace("-", "").uppercase()
+        if (hex.length >= 2) {
+            val firstOctet = hex.substring(0, 2).toIntOrNull(16)
+            if (firstOctet != null && (firstOctet and 0x02) != 0) {
+                return "Virtual / Randomized MAC"
+            }
+        }
+        return null
+    }
+
+    private fun resolveConnectedSecurity(info: WifiInfo?, matchedScan: ScanResult?): String {
+        if (Build.VERSION.SDK_INT >= 31 && info != null) {
+            val label = when (info.currentSecurityType) {
+                WifiInfo.SECURITY_TYPE_OPEN -> "Open"
+                WifiInfo.SECURITY_TYPE_WEP -> "WEP"
+                WifiInfo.SECURITY_TYPE_PSK -> "WPA2-PSK"
+                WifiInfo.SECURITY_TYPE_EAP -> "WPA2-EAP"
+                WifiInfo.SECURITY_TYPE_SAE -> "WPA3-SAE"
+                WifiInfo.SECURITY_TYPE_OWE -> "Enhanced Open (OWE)"
+                WifiInfo.SECURITY_TYPE_WAPI_PSK -> "WAPI-PSK"
+                WifiInfo.SECURITY_TYPE_WAPI_CERT -> "WAPI-CERT"
+                WifiInfo.SECURITY_TYPE_EAP_WPA3_ENTERPRISE -> "WPA3-Enterprise"
+                WifiInfo.SECURITY_TYPE_EAP_WPA3_ENTERPRISE_192_BIT -> "WPA3-Enterprise 192-bit"
+                else -> null
+            }
+            if (label != null) return label
+        }
+        return matchedScan?.capabilities?.let { parseSecurityCapabilities(it) } ?: "--"
+    }
+
+    private fun scanWidthMhz(sr: ScanResult): Int = when (sr.channelWidth) {
+        ScanResult.CHANNEL_WIDTH_20MHZ -> 20
+        ScanResult.CHANNEL_WIDTH_40MHZ -> 40
+        ScanResult.CHANNEL_WIDTH_80MHZ -> 80
+        ScanResult.CHANNEL_WIDTH_160MHZ -> 160
+        else -> if (Build.VERSION.SDK_INT >= 33 && sr.channelWidth == ScanResult.CHANNEL_WIDTH_320MHZ) 320 else 20
     }
 
     private fun parseSecurityCapabilities(caps: String): String = when {

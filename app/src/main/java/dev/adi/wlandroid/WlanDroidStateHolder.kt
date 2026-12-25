@@ -296,6 +296,7 @@ class WlanDroidStateHolder(
                 results = if (curQuery.isBlank()) emptyList() else ouiLookup.search(curQuery),
                 totalPrefixes = total
             )
+            refreshWifiAndInterfaces(triggerScan = false)
         }
         refreshPublicNetworkInfo()
         startToolsRollingMonitor()
@@ -1270,15 +1271,23 @@ class WlanDroidStateHolder(
     }
 
     fun refreshWifiAndInterfaces(triggerScan: Boolean = false) {
-        _wifiState.update {
-            it.copy(
-                hasPermission = wifiCellular.hasWifiScanPermission(),
-                networkSummary = networkInfo.getNetworkSummary(),
-                wifiStatus = wifiCellular.getCurrentWifiStatus(networkInfo),
-                accessPoints = wifiCellular.scanNearbyAccessPoints(triggerScan),
-                cellularStatus = wifiCellular.getCellularStatus(),
-                interfaces = networkInfo.getAllInterfaces()
-            )
+        appScope.launch(Dispatchers.IO) {
+            val hasPerm = wifiCellular.hasWifiScanPermission()
+            val summary = networkInfo.getNetworkSummary()
+            val status = wifiCellular.getCurrentWifiStatus(networkInfo, ouiLookup)
+            val aps = wifiCellular.scanNearbyAccessPoints(triggerScan, ouiLookup)
+            val cell = wifiCellular.getCellularStatus()
+            val ifaces = networkInfo.getAllInterfaces()
+            _wifiState.update {
+                it.copy(
+                    hasPermission = hasPerm,
+                    networkSummary = summary,
+                    wifiStatus = status,
+                    accessPoints = aps,
+                    cellularStatus = cell,
+                    interfaces = ifaces
+                )
+            }
         }
     }
 

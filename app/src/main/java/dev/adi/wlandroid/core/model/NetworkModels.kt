@@ -161,24 +161,38 @@ data class WifiAccessPoint(
     val bandLabel: String,
     val channelWidthMhz: Int,
     val security: String,
-    val standardLabel: String
+    val standardLabel: String,
+    val vendor: String? = null
 )
 
 data class WifiStatus(
     val isConnected: Boolean,
     val ssid: String,
     val bssid: String?,
+    val bssidVendor: String? = null,
     val rssiDbm: Int,
+    val signalPercent: Int = 0,
+    val signalQuality: String = "--",
     val linkSpeedMbps: Int,
     val rxLinkSpeedMbps: Int,
     val txLinkSpeedMbps: Int,
+    val maxRxLinkSpeedMbps: Int? = null,
+    val maxTxLinkSpeedMbps: Int? = null,
     val frequencyMhz: Int,
     val channel: Int,
     val bandLabel: String,
     val channelWidthLabel: String,
     val standardLabel: String,
+    val securityLabel: String = "--",
     val ipAddress: String?,
-    val gatewayIp: String?
+    val subnetMask: String? = null,
+    val gatewayIp: String?,
+    val dnsServers: List<String> = emptyList(),
+    val dhcpServerIp: String? = null,
+    val leaseDurationSec: Int? = null,
+    val ipv6Address: String? = null,
+    val deviceMacAddress: String? = null,
+    val isHiddenSsid: Boolean = false
 )
 
 data class CellularStatus(

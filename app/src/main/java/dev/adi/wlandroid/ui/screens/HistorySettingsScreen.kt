@@ -1,6 +1,14 @@
 package dev.adi.wlandroid.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -28,7 +36,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,8 +57,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,12 +73,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import dev.adi.wlandroid.AppContainer
 import dev.adi.wlandroid.core.model.AppThemeMode
 import dev.adi.wlandroid.ui.components.NetCard
 import dev.adi.wlandroid.ui.components.SettingStepperRow
 import dev.adi.wlandroid.ui.components.SettingSwitchRow
 import dev.adi.wlandroid.ui.components.SettingsDivider
+import dev.adi.wlandroid.ui.components.StatusPill
 import dev.adi.wlandroid.ui.theme.NetColors
 import dev.adi.wlandroid.ui.theme.paletteForTheme
 
@@ -92,6 +107,33 @@ fun SettingsTabScreen(container: AppContainer) {
     var pingHostDraft by remember(cfg.defaultPingHost) { mutableStateOf(cfg.defaultPingHost) }
     var confirmClearHistory by remember { mutableStateOf(false) }
     var confirmRestoreDefaults by remember { mutableStateOf(false) }
+    var permRefreshTick by remember { mutableIntStateOf(0) }
+    val wifiState by container.stateHolder.wifiState.collectAsState()
+
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        permRefreshTick++
+        container.stateHolder.refreshWifiAndInterfaces(triggerScan = true)
+        container.stateHolder.refreshToolsTransport()
+    }
+
+    LaunchedEffect(permRefreshTick) {
+        container.stateHolder.refreshWifiAndInterfaces(triggerScan = false)
+    }
+
+    val hasFineLocation = remember(permRefreshTick, wifiState.hasPermission) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    }
+    val hasPhoneState = remember(permRefreshTick, wifiState.cellularStatus.hasPermission) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+    }
+    val hasNearbyWifi = remember(permRefreshTick, wifiState.hasPermission) {
+        Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(
+            context, Manifest.permission.NEARBY_WIFI_DEVICES
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+    val allPermsGranted = hasFineLocation && hasPhoneState && hasNearbyWifi
 
     Column(
         modifier = Modifier
@@ -360,7 +402,78 @@ fun SettingsTabScreen(container: AppContainer) {
                 }
             }
 
-            // --- 4. STORAGE & RESET ---
+            // --- 4. PERMISSIONS ---
+            CategoryLabel("PERMISSIONS")
+            NetCard(borderColor = if (allPermsGranted) NetColors.Border else NetColors.Amber) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = "Wi-Fi, Location & Cellular Access",
+                            color = NetColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Needed for SSID/BSSID details, nearby Wi-Fi scanning, and cellular radio diagnostics.",
+                            color = NetColors.TextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    StatusPill(
+                        text = if (allPermsGranted) "Granted" else "Needed",
+                        textColor = if (allPermsGranted) NetColors.Emerald else NetColors.Amber,
+                        containerColor = if (allPermsGranted) NetColors.EmeraldDim else NetColors.AmberDim
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val perms = buildList {
+                                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                                add(Manifest.permission.READ_PHONE_STATE)
+                                if (Build.VERSION.SDK_INT >= 33) {
+                                    add(Manifest.permission.NEARBY_WIFI_DEVICES)
+                                }
+                            }.toTypedArray()
+                            permLauncher.launch(perms)
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = NetColors.Cyan,
+                            contentColor = NetColors.OnAccent
+                        )
+                    ) {
+                        Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(if (allPermsGranted) "Recheck" else "Grant Permissions", fontSize = 12.sp, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.fromParts("package", context.packageName, null)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            runCatching { context.startActivity(intent) }
+                        },
+                        modifier = Modifier.weight(0.85f)
+                    ) {
+                        Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("App Settings", fontSize = 12.sp, maxLines = 1)
+                    }
+                }
+            }
+
+            // --- 5. STORAGE & RESET ---
             CategoryLabel("STORAGE & RESET")
             NetCard {
                 Row(
