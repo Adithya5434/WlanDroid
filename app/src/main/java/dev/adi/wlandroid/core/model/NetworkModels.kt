@@ -259,6 +259,18 @@ data class HttpRedirectHop(
     val nextUrl: String? = null,
     val serverHeader: String? = null,
     val contentType: String? = null,
+    val contentLength: Long? = null,
+    val httpProtocol: String? = null,
+    val tlsVersion: String? = null,
+    val tlsCipher: String? = null,
+    val resolvedIp: String? = null,
+    val cacheControl: String? = null,
+    val hsts: String? = null,
+    val poweredBy: String? = null,
+    val setCookieCount: Int = 0,
+    val isHttpsUpgrade: Boolean = false,
+    val isCrossDomain: Boolean = false,
+    val allHeaders: List<Pair<String, String>> = emptyList(),
     val responseTimeMs: Long = 0L,
     val isRedirect: Boolean = false
 )

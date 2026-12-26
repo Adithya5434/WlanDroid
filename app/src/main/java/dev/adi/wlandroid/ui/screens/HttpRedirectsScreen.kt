@@ -1,10 +1,14 @@
 package dev.adi.wlandroid.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,18 +26,26 @@ import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +64,7 @@ import dev.adi.wlandroid.ui.components.ToolTopBar
 import dev.adi.wlandroid.ui.components.copyToClipboard
 import dev.adi.wlandroid.ui.theme.NetColors
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HttpRedirectsScreen(
     container: AppContainer,
@@ -147,47 +160,125 @@ fun HttpRedirectsScreen(
             EmptyStateCard(
                 icon = Icons.AutoMirrored.Filled.AltRoute,
                 title = "Trace HTTP Redirect Chain",
-                subtitle = "Enter a URL (e.g. http://example.com) and tap Play to inspect every redirect hop, status code, Location header, and final destination."
+                subtitle = "Enter a URL (e.g. http://example.com) and tap Play to inspect every redirect hop, status code, TLS info, headers, and final destination."
             )
         } else if (res != null) {
             val redirectCount = res.hops.count { it.isRedirect }
-            val lastCode = res.hops.lastOrNull()?.statusCode
+            val lastHop = res.hops.lastOrNull()
+            val lastCode = lastHop?.statusCode
+            val hasHttpsUpgrade = res.hops.any { it.isHttpsUpgrade }
+            val hasCrossDomain = res.hops.any { it.isCrossDomain }
+            val hasHsts = lastHop?.hsts != null
 
-            NetCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Summary",
-                        color = NetColors.Cyan,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp
-                    )
-                    val (pillText, pillFg, pillBg) = when {
-                        res.loopDetected -> Triple("LOOP", NetColors.Rose, NetColors.RoseDim)
-                        res.maxHopsReached -> Triple("MAX HOPS", NetColors.Amber, NetColors.AmberDim)
-                        lastCode != null && lastCode in 200..299 -> Triple("$lastCode OK", NetColors.Emerald, NetColors.EmeraldDim)
-                        lastCode != null && lastCode >= 400 -> Triple("HTTP $lastCode", NetColors.Rose, NetColors.RoseDim)
-                        lastCode != null -> Triple("HTTP $lastCode", NetColors.Amber, NetColors.AmberDim)
-                        else -> Triple("FAILED", NetColors.Rose, NetColors.RoseDim)
-                    }
-                    StatusPill(pillText, textColor = pillFg, containerColor = pillBg)
-                }
-                Spacer(Modifier.height(6.dp))
-                KeyValueRow("Hops / Redirects", "${res.hops.size} hop(s) • $redirectCount redirect(s)")
-                KeyValueRow("Total Time", "${res.totalTimeMs} ms")
-                KeyValueRow("Final URL", res.finalUrl, valueColor = NetColors.Cyan, copyable = true)
+            val (pillText, pillFg, pillBg, summaryBorder, summaryBg) = when {
+                res.loopDetected -> Quintuple(
+                    "LOOP", NetColors.Rose, NetColors.RoseDim, NetColors.Rose.copy(alpha = 0.7f), NetColors.RoseDim.copy(alpha = 0.45f)
+                )
+                res.maxHopsReached -> Quintuple(
+                    "MAX HOPS", NetColors.Amber, NetColors.AmberDim, NetColors.Amber.copy(alpha = 0.7f), NetColors.AmberDim.copy(alpha = 0.45f)
+                )
+                lastCode != null && lastCode in 200..299 -> Quintuple(
+                    "$lastCode OK", NetColors.Emerald, NetColors.EmeraldDim, NetColors.Cyan.copy(alpha = 0.65f), NetColors.CyanDim.copy(alpha = 0.42f)
+                )
+                lastCode != null && lastCode >= 400 -> Quintuple(
+                    "HTTP $lastCode", NetColors.Rose, NetColors.RoseDim, NetColors.Rose.copy(alpha = 0.65f), NetColors.RoseDim.copy(alpha = 0.42f)
+                )
+                lastCode != null -> Quintuple(
+                    "HTTP $lastCode", NetColors.Amber, NetColors.AmberDim, NetColors.Amber.copy(alpha = 0.65f), NetColors.AmberDim.copy(alpha = 0.42f)
+                )
+                else -> Quintuple(
+                    "FAILED", NetColors.Rose, NetColors.RoseDim, NetColors.Rose.copy(alpha = 0.65f), NetColors.RoseDim.copy(alpha = 0.42f)
+                )
             }
-
-            Spacer(Modifier.height(10.dp))
 
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(bottom = 14.dp)
             ) {
+                item {
+                    // Distinctly tinted & accented Summary card so it separates cleanly from hop cards
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = summaryBg,
+                        border = BorderStroke(1.5.dp, summaryBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Info,
+                                        contentDescription = null,
+                                        tint = NetColors.Cyan,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Trace Summary",
+                                        color = NetColors.TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    )
+                                }
+                                StatusPill(pillText, textColor = pillFg, containerColor = pillBg)
+                            }
+
+                            Spacer(Modifier.height(8.dp))
+                            HorizontalDivider(color = summaryBorder.copy(alpha = 0.45f))
+                            Spacer(Modifier.height(8.dp))
+
+                            KeyValueRow("Hops / Redirects", "${res.hops.size} hop(s) • $redirectCount redirect(s)")
+                            KeyValueRow("Total Time", "${res.totalTimeMs} ms")
+                            lastHop?.httpProtocol?.let { proto ->
+                                val tlsPart = lastHop.tlsVersion?.let { " • $it" } ?: ""
+                                KeyValueRow("Final Protocol", "$proto$tlsPart")
+                            }
+                            lastHop?.resolvedIp?.let { ip ->
+                                KeyValueRow("Final Server IP", ip, copyable = true)
+                            }
+                            KeyValueRow("Initial URL", res.initialUrl, copyable = true)
+                            KeyValueRow("Final URL", res.finalUrl, valueColor = NetColors.Cyan, copyable = true)
+
+                            if (hasHttpsUpgrade || hasCrossDomain || hasHsts) {
+                                Spacer(Modifier.height(8.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (hasHttpsUpgrade) {
+                                        StatusPill("HTTPS Upgrade", textColor = NetColors.Emerald, containerColor = NetColors.EmeraldDim)
+                                    }
+                                    if (hasCrossDomain) {
+                                        StatusPill("Cross-Domain", textColor = NetColors.Amber, containerColor = NetColors.AmberDim)
+                                    }
+                                    if (hasHsts) {
+                                        StatusPill("HSTS Enabled", textColor = NetColors.Cyan, containerColor = NetColors.CyanDim)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "REDIRECT CHAIN (${res.hops.size})",
+                        color = NetColors.TextMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.1.sp,
+                        modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
+                    )
+                }
+
                 itemsIndexed(res.hops, key = { idx, hop -> "${idx}_${hop.step}" }) { idx, hop ->
                     RedirectHopCard(
                         hop = hop,
@@ -214,15 +305,25 @@ fun HttpRedirectsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RedirectHopCard(
     hop: HttpRedirectHop,
     onCopyUrl: () -> Unit
 ) {
+    var headersExpanded by remember(hop.step, hop.url) { mutableStateOf(false) }
+
     val (fg, bg) = when (hop.statusCode) {
         in 200..299 -> NetColors.Emerald to NetColors.EmeraldDim
         in 300..399 -> NetColors.Amber to NetColors.AmberDim
         else -> NetColors.Rose to NetColors.RoseDim
+    }
+
+    val redirectKind = when (hop.statusCode) {
+        301, 308 -> "Permanent"
+        302, 307 -> "Temporary"
+        303 -> "See Other"
+        else -> null
     }
 
     NetCard(
@@ -266,6 +367,27 @@ private fun RedirectHopCard(
             )
         }
 
+        if (redirectKind != null || hop.httpProtocol != null || hop.isHttpsUpgrade || hop.isCrossDomain) {
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                hop.httpProtocol?.let {
+                    StatusPill(it, textColor = NetColors.TextSecondary, containerColor = NetColors.SurfaceElevated)
+                }
+                redirectKind?.let {
+                    StatusPill(it, textColor = NetColors.Amber, containerColor = NetColors.AmberDim)
+                }
+                if (hop.isHttpsUpgrade) {
+                    StatusPill("HTTP → HTTPS", textColor = NetColors.Emerald, containerColor = NetColors.EmeraldDim)
+                }
+                if (hop.isCrossDomain) {
+                    StatusPill("Cross-Domain", textColor = NetColors.Rose, containerColor = NetColors.RoseDim)
+                }
+            }
+        }
+
         Spacer(Modifier.height(6.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -287,15 +409,69 @@ private fun RedirectHopCard(
             )
         }
 
+        Spacer(Modifier.height(6.dp))
+        hop.resolvedIp?.let { KeyValueRow("Resolved IP", it, copyable = true) }
         if (!hop.locationHeader.isNullOrBlank()) {
-            Spacer(Modifier.height(6.dp))
             KeyValueRow("Location", hop.locationHeader, copyable = true)
         }
-        if (!hop.serverHeader.isNullOrBlank()) {
-            KeyValueRow("Server", hop.serverHeader)
+        hop.serverHeader?.takeIf { it.isNotBlank() }?.let { KeyValueRow("Server", it) }
+        hop.poweredBy?.takeIf { it.isNotBlank() }?.let { KeyValueRow("X-Powered-By", it) }
+        hop.contentType?.takeIf { it.isNotBlank() }?.let { KeyValueRow("Content-Type", it) }
+        hop.contentLength?.let { KeyValueRow("Content-Length", formatBytes(it)) }
+        if (hop.tlsVersion != null) {
+            KeyValueRow("TLS", "${hop.tlsVersion}${hop.tlsCipher?.let { " • $it" } ?: ""}")
         }
-        if (!hop.contentType.isNullOrBlank()) {
-            KeyValueRow("Content-Type", hop.contentType)
+        hop.cacheControl?.takeIf { it.isNotBlank() }?.let { KeyValueRow("Cache-Control", it) }
+        hop.hsts?.takeIf { it.isNotBlank() }?.let { KeyValueRow("HSTS", it) }
+        if (hop.setCookieCount > 0) {
+            KeyValueRow("Set-Cookie", "${hop.setCookieCount} cookie(s) set")
+        }
+
+        if (hop.allHeaders.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            HorizontalDivider(color = NetColors.Border.copy(alpha = 0.5f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { headersExpanded = !headersExpanded }
+                    .padding(top = 6.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "All Response Headers (${hop.allHeaders.size})",
+                    color = NetColors.Cyan,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Icon(
+                    imageVector = if (headersExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = NetColors.Cyan,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            AnimatedVisibility(visible = headersExpanded) {
+                Column(modifier = Modifier.padding(top = 4.dp)) {
+                    hop.allHeaders.forEach { (k, v) ->
+                        KeyValueRow(k, v, copyable = true)
+                    }
+                }
+            }
         }
     }
 }
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1_048_576L -> "%.2f MB (%d B)".format(bytes / 1_048_576.0, bytes)
+    bytes >= 1024L -> "%.1f KB (%d B)".format(bytes / 1024.0, bytes)
+    else -> "$bytes B"
+}
+
+private data class Quintuple<A, B, C, D, E>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D,
+    val fifth: E
+)

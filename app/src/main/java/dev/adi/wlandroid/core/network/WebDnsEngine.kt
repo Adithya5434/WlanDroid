@@ -424,14 +424,26 @@ class WebDnsEngine(context: Context) {
 
             val t0 = System.nanoTime()
             val hopOutcome = runCatching {
+                val resolvedIp = runCatching { InetAddress.getByName(req.url.host).hostAddress }.getOrNull()
                 redirectClient.newCall(req).execute().use { resp ->
                     val elapsed = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
                     val code = resp.code
                     val location = resp.header("Location")
                     val isRedir = isRedirectStatusCode(code) && !location.isNullOrBlank()
-                    val resolvedNext = if (isRedir) {
-                        resp.request.url.resolve(location!!)?.toString() ?: location
-                    } else null
+                    val resolvedHttpUrl = if (isRedir) resp.request.url.resolve(location!!) else null
+                    val resolvedNext = resolvedHttpUrl?.toString() ?: if (isRedir) location else null
+                    val isHttpsUpgrade = isRedir && !req.url.isHttps && (resolvedHttpUrl?.isHttps == true)
+                    val isCrossDomain = isRedir && resolvedHttpUrl != null &&
+                        !resolvedHttpUrl.host.equals(req.url.host, ignoreCase = true)
+                    val hs = resp.handshake
+                    val protocolStr = when (resp.protocol) {
+                        okhttp3.Protocol.HTTP_2 -> "HTTP/2"
+                        okhttp3.Protocol.HTTP_1_1 -> "HTTP/1.1"
+                        okhttp3.Protocol.HTTP_1_0 -> "HTTP/1.0"
+                        okhttp3.Protocol.QUIC -> "HTTP/3"
+                        else -> resp.protocol.toString().uppercase()
+                    }
+                    val headersList = resp.headers.map { (k, v) -> k to v }
                     HttpRedirectHop(
                         step = step,
                         url = currentUrl,
@@ -441,6 +453,18 @@ class WebDnsEngine(context: Context) {
                         nextUrl = resolvedNext,
                         serverHeader = resp.header("Server"),
                         contentType = resp.header("Content-Type"),
+                        contentLength = resp.header("Content-Length")?.toLongOrNull(),
+                        httpProtocol = protocolStr,
+                        tlsVersion = hs?.tlsVersion?.javaName,
+                        tlsCipher = hs?.cipherSuite?.javaName,
+                        resolvedIp = resolvedIp,
+                        cacheControl = resp.header("Cache-Control"),
+                        hsts = resp.header("Strict-Transport-Security"),
+                        poweredBy = resp.header("X-Powered-By"),
+                        setCookieCount = resp.headers("Set-Cookie").size,
+                        isHttpsUpgrade = isHttpsUpgrade,
+                        isCrossDomain = isCrossDomain,
+                        allHeaders = headersList,
                         responseTimeMs = elapsed,
                         isRedirect = isRedir
                     )
