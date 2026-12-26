@@ -19,7 +19,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Lan
@@ -68,6 +68,7 @@ object ToolRoutes {
     const val SUBNET = "tool_subnet"
     const val OUI = "tool_oui"
     const val SPEED_TEST = "tool_speed"
+    const val REDIRECTS = "tool_redirects"
 }
 
 private data class ToolTile(
@@ -108,7 +109,8 @@ fun ToolsHubScreen(
             ToolTile("Wake on LAN", "Magic packet sender", Icons.Default.PowerSettingsNew, ToolRoutes.WOL),
             ToolTile("Subnet Calc", "CIDR & VLSM", Icons.Default.Calculate, ToolRoutes.SUBNET),
             ToolTile("OUI Lookup", "MAC Vendor DB", Icons.Default.Search, ToolRoutes.OUI),
-            ToolTile("Speed Test", "Throughput & Rx/Tx", Icons.Default.Speed, ToolRoutes.SPEED_TEST)
+            ToolTile("Speed Test", "Throughput & Rx/Tx", Icons.Default.Speed, ToolRoutes.SPEED_TEST),
+            ToolTile("HTTP Redirects", "Trace 3xx hop chain", Icons.AutoMirrored.Filled.AltRoute, ToolRoutes.REDIRECTS)
         )
     }
 
@@ -235,20 +237,14 @@ fun ToolsHubScreen(
                 }
             }
 
-            items(
-                items = tiles,
-                span = { tile ->
-                    if (tile.route == ToolRoutes.SPEED_TEST) GridItemSpan(2) else GridItemSpan(1)
-                }
-            ) { tile ->
-                val isWide = tile.route == ToolRoutes.SPEED_TEST
+            items(items = tiles) { tile ->
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = NetColors.Surface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, NetColors.Border),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (isWide) 76.dp else 86.dp)
+                        .height(86.dp)
                         .clickable { onNavigateTool(tile.route) }
                 ) {
                     Row(
@@ -289,13 +285,6 @@ fun ToolsHubScreen(
                                 color = NetColors.TextSecondary,
                                 fontSize = 11.sp,
                                 maxLines = 1
-                            )
-                        }
-                        if (isWide) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = NetColors.TextMuted
                             )
                         }
                     }

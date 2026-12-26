@@ -16,6 +16,7 @@
 - **DNS Lookup** — Query any record type, with support for a custom DNS server.
 - **WHOIS / RDAP** — Look up registration details for a domain or IP.
 - **Speed Test** — Measure network transfer performance.
+- **HTTP Redirects** — Trace 3xx redirect chains (including HTTP ↔ HTTPS) with status codes, `Location` headers, response times, and loop detection.
 - **Subnet Calculator** — Calculate and split IPv4 subnets.
 - **OUI Lookup** — Identify a vendor from a MAC address, or search the bundled prefix database.
 - **Wi-Fi & Network Info** — View active connection, interface, and cellular details, plus Wi-Fi analysis where supported.

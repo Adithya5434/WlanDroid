@@ -10,6 +10,7 @@ import dev.adi.wlandroid.core.model.CellularStatus
 import dev.adi.wlandroid.core.model.DiscoveredHost
 import dev.adi.wlandroid.core.model.DnsRecordItem
 import dev.adi.wlandroid.core.model.GeneratedSubnet
+import dev.adi.wlandroid.core.model.HttpRedirectResult
 import dev.adi.wlandroid.core.model.InterfaceInfo
 import dev.adi.wlandroid.core.model.NetworkSummary
 import dev.adi.wlandroid.core.model.PingSample
@@ -146,6 +147,13 @@ data class WhoisUiState(
     val loading: Boolean = false
 )
 
+data class RedirectUiState(
+    val url: String = "",
+    val isLoading: Boolean = false,
+    val result: HttpRedirectResult? = null,
+    val errorMsg: String? = null
+)
+
 data class SpeedUiState(
     val result: SpeedTestResult = SpeedTestResult(),
     val running: Boolean = false
@@ -234,6 +242,9 @@ class WlanDroidStateHolder(
     private val _whoisState = MutableStateFlow(WhoisUiState())
     val whoisState: StateFlow<WhoisUiState> = _whoisState.asStateFlow()
 
+    private val _redirectState = MutableStateFlow(RedirectUiState())
+    val redirectState: StateFlow<RedirectUiState> = _redirectState.asStateFlow()
+
     private val _speedState = MutableStateFlow(SpeedUiState())
     val speedState: StateFlow<SpeedUiState> = _speedState.asStateFlow()
 
@@ -270,6 +281,7 @@ class WlanDroidStateHolder(
     private var pingJob: Job? = null
     private var tracerouteJob: Job? = null
     private var speedJob: Job? = null
+    private var redirectJob: Job? = null
     private var ouiSearchJob: Job? = null
     private var activeScanSummary: NetworkSummary? = null
     private var activeScanStartMs: Long = 0L
@@ -1240,6 +1252,41 @@ class WlanDroidStateHolder(
                 }
             }
         }
+    }
+
+    // --- HTTP Redirects ---
+    fun setRedirectUrl(url: String) {
+        if (!_redirectState.value.isLoading) {
+            _redirectState.update { it.copy(url = url) }
+        }
+    }
+
+    fun startRedirectTrace() {
+        val raw = _redirectState.value.url.trim()
+        if (raw.isEmpty()) {
+            _redirectState.update {
+                it.copy(result = null, errorMsg = "Enter a URL or domain name first.", isLoading = false)
+            }
+            return
+        }
+        redirectJob?.cancel()
+        _redirectState.update { it.copy(isLoading = true, result = null, errorMsg = null) }
+        redirectJob = appScope.launch {
+            try {
+                val res = webDns.traceHttpRedirects(raw)
+                _redirectState.update {
+                    it.copy(result = res, errorMsg = res.errorMsg, isLoading = false)
+                }
+            } finally {
+                _redirectState.update { it.copy(isLoading = false) }
+            }
+        }
+    }
+
+    fun stopRedirectTrace() {
+        redirectJob?.cancel()
+        redirectJob = null
+        _redirectState.update { it.copy(isLoading = false) }
     }
 
     // --- Speed Test ---

@@ -249,3 +249,27 @@ data class GeneratedSubnet(
     val lastUsable: String,
     val usableHosts: Long
 )
+
+data class HttpRedirectHop(
+    val step: Int,
+    val url: String,
+    val statusCode: Int,
+    val statusMessage: String,
+    val locationHeader: String? = null,
+    val nextUrl: String? = null,
+    val serverHeader: String? = null,
+    val contentType: String? = null,
+    val responseTimeMs: Long = 0L,
+    val isRedirect: Boolean = false
+)
+
+data class HttpRedirectResult(
+    val initialUrl: String,
+    val finalUrl: String,
+    val hops: List<HttpRedirectHop> = emptyList(),
+    val totalTimeMs: Long = 0L,
+    val reachedFinal: Boolean = false,
+    val loopDetected: Boolean = false,
+    val maxHopsReached: Boolean = false,
+    val errorMsg: String? = null
+)

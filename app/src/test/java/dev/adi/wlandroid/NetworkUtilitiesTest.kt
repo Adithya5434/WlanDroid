@@ -8,6 +8,7 @@ import dev.adi.wlandroid.core.network.LanScannerEngine
 import dev.adi.wlandroid.core.network.NetworkInfoProvider
 import dev.adi.wlandroid.core.network.PortScannerEngine
 import dev.adi.wlandroid.core.network.UtilitiesEngine
+import dev.adi.wlandroid.core.network.WebDnsEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -163,5 +164,16 @@ class NetworkUtilitiesTest {
         assertEquals(62L, list[0].usableHosts)
         assertEquals("192.168.1.192/26", list[3].cidr)
         assertEquals("192.168.1.255", list[3].broadcastAddress)
+    }
+
+    @Test
+    fun httpRedirectHelpersNormalizeUrlsAndCodes() {
+        assertEquals("https://example.com", WebDnsEngine.normalizeHttpUrl("example.com"))
+        assertEquals("http://example.com/a", WebDnsEngine.normalizeHttpUrl("  http://example.com/a  "))
+        assertEquals("", WebDnsEngine.normalizeHttpUrl("not a url"))
+        assertTrue(WebDnsEngine.isRedirectStatusCode(301))
+        assertTrue(WebDnsEngine.isRedirectStatusCode(308))
+        assertFalse(WebDnsEngine.isRedirectStatusCode(200))
+        assertFalse(WebDnsEngine.isRedirectStatusCode(404))
     }
 }

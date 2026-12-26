@@ -2,6 +2,8 @@ package dev.adi.wlandroid.core.network
 
 import android.content.Context
 import dev.adi.wlandroid.core.model.DnsRecordItem
+import dev.adi.wlandroid.core.model.HttpRedirectHop
+import dev.adi.wlandroid.core.model.HttpRedirectResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -25,6 +27,11 @@ class WebDnsEngine(context: Context) {
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(false)
+        .build()
+
+    private val redirectClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     suspend fun lookupDnsDoh(
@@ -377,6 +384,111 @@ class WebDnsEngine(context: Context) {
         else -> "TYPE$code"
     }
 
+    suspend fun traceHttpRedirects(
+        rawUrl: String,
+        maxHops: Int = 15
+    ): HttpRedirectResult = withContext(Dispatchers.IO) {
+        val startUrl = normalizeHttpUrl(rawUrl)
+        if (startUrl.isEmpty()) {
+            return@withContext HttpRedirectResult(
+                initialUrl = rawUrl.trim(),
+                finalUrl = rawUrl.trim(),
+                errorMsg = "Enter a valid URL or domain name."
+            )
+        }
+
+        val hops = mutableListOf<HttpRedirectHop>()
+        val visited = mutableSetOf<String>()
+        var currentUrl = startUrl
+        var totalMs = 0L
+        var loopDetected = false
+        var reachedFinal = false
+        var maxHopsReached = false
+        var errorMsg: String? = null
+
+        for (step in 1..maxHops.coerceIn(1, 30)) {
+            visited.add(currentUrl)
+            val reqResult = runCatching {
+                Request.Builder()
+                    .url(currentUrl)
+                    .get()
+                    .header("User-Agent", "WlanDroid/1.0")
+                    .header("Accept", "*/*")
+                    .build()
+            }
+            val req = reqResult.getOrNull()
+            if (req == null) {
+                errorMsg = "Invalid URL: ${reqResult.exceptionOrNull()?.message ?: currentUrl}"
+                break
+            }
+
+            val t0 = System.nanoTime()
+            val hopOutcome = runCatching {
+                redirectClient.newCall(req).execute().use { resp ->
+                    val elapsed = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(1L)
+                    val code = resp.code
+                    val location = resp.header("Location")
+                    val isRedir = isRedirectStatusCode(code) && !location.isNullOrBlank()
+                    val resolvedNext = if (isRedir) {
+                        resp.request.url.resolve(location!!)?.toString() ?: location
+                    } else null
+                    HttpRedirectHop(
+                        step = step,
+                        url = currentUrl,
+                        statusCode = code,
+                        statusMessage = resp.message.ifBlank { defaultHttpStatusMessage(code) },
+                        locationHeader = location,
+                        nextUrl = resolvedNext,
+                        serverHeader = resp.header("Server"),
+                        contentType = resp.header("Content-Type"),
+                        responseTimeMs = elapsed,
+                        isRedirect = isRedir
+                    )
+                }
+            }
+
+            val hop = hopOutcome.getOrNull()
+            if (hop == null) {
+                errorMsg = hopOutcome.exceptionOrNull()?.message ?: "Request failed at hop $step"
+                break
+            }
+
+            hops.add(hop)
+            totalMs += hop.responseTimeMs
+
+            if (!hop.isRedirect) {
+                reachedFinal = true
+                break
+            }
+
+            val next = hop.nextUrl
+            if (next.isNullOrBlank()) {
+                errorMsg = "Redirect missing valid Location URL."
+                break
+            }
+            if (next in visited) {
+                loopDetected = true
+                currentUrl = next
+                break
+            }
+            currentUrl = next
+            if (step == maxHops.coerceIn(1, 30)) {
+                maxHopsReached = true
+            }
+        }
+
+        HttpRedirectResult(
+            initialUrl = startUrl,
+            finalUrl = currentUrl,
+            hops = hops,
+            totalTimeMs = totalMs,
+            reachedFinal = reachedFinal,
+            loopDetected = loopDetected,
+            maxHopsReached = maxHopsReached,
+            errorMsg = errorMsg
+        )
+    }
+
     private fun sanitizeHostOrDomain(raw: String): String {
         val s = raw.trim()
             .removePrefix("https://")
@@ -388,5 +500,38 @@ class WebDnsEngine(context: Context) {
             return ""
         }
         return s
+    }
+
+    companion object {
+        fun normalizeHttpUrl(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return ""
+            return when {
+                trimmed.startsWith("http://", ignoreCase = true) -> trimmed
+                trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+                else -> "https://$trimmed"
+            }
+        }
+
+        fun isRedirectStatusCode(code: Int): Boolean = code in setOf(301, 302, 303, 307, 308)
+
+        private fun defaultHttpStatusMessage(code: Int): String = when (code) {
+            200 -> "OK"
+            301 -> "Moved Permanently"
+            302 -> "Found"
+            303 -> "See Other"
+            307 -> "Temporary Redirect"
+            308 -> "Permanent Redirect"
+            400 -> "Bad Request"
+            401 -> "Unauthorized"
+            403 -> "Forbidden"
+            404 -> "Not Found"
+            405 -> "Method Not Allowed"
+            429 -> "Too Many Requests"
+            500 -> "Internal Server Error"
+            502 -> "Bad Gateway"
+            503 -> "Service Unavailable"
+            else -> ""
+        }
     }
 }
