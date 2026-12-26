@@ -80,11 +80,17 @@ fun WifiAnalyzerScreen(container: AppContainer) {
     val context = LocalContext.current
     val stateHolder = container.stateHolder
     val st by stateHolder.wifiState.collectAsState()
+    val appSettings by container.settings.settings.collectAsState()
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(st.selectedTab, appSettings.mobileRefreshIntervalSec) {
+        val intervalMs = if (st.selectedTab == 2) {
+            appSettings.mobileRefreshIntervalSec.coerceIn(1, 30) * 1000L
+        } else {
+            3000L
+        }
         while (true) {
             stateHolder.refreshWifiAndInterfaces(triggerScan = false)
-            delay(3000L)
+            delay(intervalMs)
         }
     }
 
@@ -98,11 +104,14 @@ fun WifiAnalyzerScreen(container: AppContainer) {
 
         Spacer(Modifier.height(8.dp))
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            SegmentedButton(selected = st.selectedTab == 0, onClick = { stateHolder.setWifiTab(0) }, shape = SegmentedButtonDefaults.itemShape(0, 2)) {
-                Text("Network Info")
+            SegmentedButton(selected = st.selectedTab == 0, onClick = { stateHolder.setWifiTab(0) }, shape = SegmentedButtonDefaults.itemShape(0, 3)) {
+                Text("Network Info", maxLines = 1, fontSize = 12.sp)
             }
-            SegmentedButton(selected = st.selectedTab == 1, onClick = { stateHolder.setWifiTab(1) }, shape = SegmentedButtonDefaults.itemShape(1, 2)) {
-                Text("Wi-Fi")
+            SegmentedButton(selected = st.selectedTab == 1, onClick = { stateHolder.setWifiTab(1) }, shape = SegmentedButtonDefaults.itemShape(1, 3)) {
+                Text("Wi-Fi", maxLines = 1, fontSize = 12.sp)
+            }
+            SegmentedButton(selected = st.selectedTab == 2, onClick = { stateHolder.setWifiTab(2) }, shape = SegmentedButtonDefaults.itemShape(2, 3)) {
+                Text("Mobile", maxLines = 1, fontSize = 12.sp)
             }
         }
 
@@ -331,6 +340,12 @@ fun WifiAnalyzerScreen(container: AppContainer) {
                     }
                 }
             }
+        } else if (st.selectedTab == 2) {
+            MobileNetworkTab(
+                cell = st.cellularStatus,
+                refreshIntervalSec = appSettings.mobileRefreshIntervalSec,
+                modifier = Modifier.weight(1f)
+            )
         } else {
             val net = st.networkSummary
             val wifi = st.wifiStatus
@@ -451,6 +466,187 @@ private fun formatLeaseDuration(seconds: Int): String {
         hrs > 0 -> "${hrs}h ($seconds s)"
         mins > 0 -> "${mins}m ($seconds s)"
         else -> "$seconds s"
+    }
+}
+
+private fun formatRateKbps(kbps: Double): String = when {
+    kbps >= 1000.0 -> "%.2f Mbps".format(kbps / 1000.0)
+    else -> "%.0f Kbps".format(kbps)
+}
+
+private fun formatMobileBytes(bytes: Long): String = when {
+    bytes >= 1_073_741_824L -> "%.2f GB".format(bytes / 1_073_741_824.0)
+    bytes >= 1_048_576L -> "%.1f MB".format(bytes / 1_048_576.0)
+    bytes >= 1024L -> "%.0f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+private fun formatServingTime(sec: Long): String {
+    val h = sec / 3600
+    val m = (sec % 3600) / 60
+    val s = sec % 60
+    return when {
+        h > 0 -> "${h}h ${m}m ${s}s"
+        m > 0 -> "${m}m ${s}s"
+        else -> "${s}s"
+    }
+}
+
+@Composable
+private fun MobileNetworkTab(
+    cell: dev.adi.wlandroid.core.model.CellularStatus,
+    refreshIntervalSec: Int,
+    modifier: Modifier = Modifier
+) {
+    val sigColor = when {
+        (cell.rsrpDbm ?: cell.signalDbm) == null -> NetColors.TextMuted
+        (cell.rsrpDbm ?: cell.signalDbm)!! >= -90 -> NetColors.Emerald
+        (cell.rsrpDbm ?: cell.signalDbm)!! >= -105 -> NetColors.Amber
+        else -> NetColors.Rose
+    }
+    val sigBg = when (sigColor) {
+        NetColors.Emerald -> NetColors.EmeraldDim
+        NetColors.Amber -> NetColors.AmberDim
+        NetColors.Rose -> NetColors.RoseDim
+        else -> NetColors.SurfaceElevated
+    }
+
+    LazyColumn(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = 12.dp)
+    ) {
+        // 1. Operator & Network
+        item {
+            NetCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = cell.carrierName,
+                            color = NetColors.TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = buildString {
+                                append(cell.networkType)
+                                cell.band?.let { append(" • $it") }
+                            },
+                            color = NetColors.Cyan,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    StatusPill(
+                        text = cell.signalDbm?.let { "$it dBm" } ?: "--",
+                        textColor = sigColor,
+                        containerColor = sigBg
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                KeyValueRow("Operator", cell.carrierName)
+                cell.simOperatorName?.let { KeyValueRow("SIM Operator", it) }
+                KeyValueRow("Network Type", cell.networkType, valueColor = NetColors.Cyan)
+                KeyValueRow("Country", cell.countryIso)
+                KeyValueRow("Roaming", if (cell.isRoaming) "Yes (Roaming)" else "No (Home)")
+                KeyValueRow("MCC / MNC", "${cell.mcc} / ${cell.mnc}")
+                KeyValueRow("Data State", cell.dataState)
+                KeyValueRow("SIM State", cell.simState)
+                cell.servingTimeSec?.let { KeyValueRow("Serving Time", formatServingTime(it)) }
+                KeyValueRow("Refresh Rate", "Every ${refreshIntervalSec}s (Settings)")
+            }
+        }
+
+        // 2. Signal Quality Metrics
+        item {
+            NetCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Signal Quality", color = NetColors.Cyan, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    StatusPill(
+                        text = "Level ${cell.signalLevel}/4",
+                        textColor = sigColor,
+                        containerColor = sigBg
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                KeyValueRow("RSRP", cell.rsrpDbm?.let { "$it dBm" } ?: "--", valueColor = sigColor)
+                KeyValueRow("RSRQ", cell.rsrqDb?.let { "$it dB" } ?: "--")
+                KeyValueRow("SNR / SINR", cell.snrDb?.let { "%.1f dB".format(it) } ?: "--")
+                KeyValueRow("CQI", cell.cqi?.toString() ?: "--")
+                KeyValueRow("RSSI", cell.rssiDbm?.let { "$it dBm" } ?: "--")
+                cell.timingAdvance?.let { KeyValueRow("Timing Advance", "$it") }
+            }
+        }
+
+        // 3. Cell Identity & RF Frequency
+        item {
+            NetCard {
+                Text("Cell Identity & Frequency", color = NetColors.Cyan, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Spacer(Modifier.height(6.dp))
+                KeyValueRow("Band", cell.band ?: "--")
+                KeyValueRow("Duplex Mode", cell.duplexMode ?: "--")
+                KeyValueRow("Bandwidth (BW)", cell.bandwidthMhz ?: "--")
+                KeyValueRow("F DL (Downlink)", cell.freqDownlinkMhz?.let { "%.2f MHz".format(it) } ?: "--")
+                KeyValueRow("F UL (Uplink)", cell.freqUplinkMhz?.let { "%.2f MHz".format(it) } ?: "--")
+                KeyValueRow(cell.arfcnLabel, cell.arfcn?.toString() ?: "--", copyable = cell.arfcn != null)
+                KeyValueRow(cell.tacLabel, cell.tac?.toString() ?: "--", copyable = cell.tac != null)
+                KeyValueRow("Cell ID", cell.cellId?.toString() ?: "--", copyable = cell.cellId != null)
+                KeyValueRow(cell.pciLabel, cell.pci?.toString() ?: "--", copyable = cell.pci != null)
+                KeyValueRow(cell.enbLabel, cell.enbOrGnb?.toString() ?: "--", copyable = cell.enbOrGnb != null)
+                cell.sectorId?.let { KeyValueRow("Sector ID", it.toString()) }
+                KeyValueRow("Neighbor Cells", cell.neighborCellCount.toString())
+            }
+        }
+
+        // 4. IP & Connection
+        item {
+            NetCard {
+                Text("Mobile IP & Connection", color = NetColors.Cyan, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Spacer(Modifier.height(6.dp))
+                KeyValueRow("Interface", cell.interfaceName ?: "--", copyable = !cell.interfaceName.isNullOrBlank())
+                KeyValueRow("IPv4 Address", cell.ipv4Address ?: "--", copyable = !cell.ipv4Address.isNullOrBlank())
+                KeyValueRow("IPv6 Address", cell.ipv6Address ?: "--", copyable = !cell.ipv6Address.isNullOrBlank())
+                KeyValueRow(
+                    "DNS Servers",
+                    cell.dnsServers.joinToString(", ").ifEmpty { "--" },
+                    copyable = cell.dnsServers.isNotEmpty()
+                )
+            }
+        }
+
+        // 5. Throughput & Speed
+        item {
+            NetCard {
+                Text("Throughput & Speed", color = NetColors.Cyan, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Spacer(Modifier.height(6.dp))
+                KeyValueRow(
+                    "Live DL / UL",
+                    if (cell.liveRxKbps != null && cell.liveTxKbps != null) {
+                        "${formatRateKbps(cell.liveRxKbps)} / ${formatRateKbps(cell.liveTxKbps)}"
+                    } else "Sampling..."
+                )
+                KeyValueRow(
+                    "Link Cap DL / UL",
+                    if (cell.linkDownstreamKbps != null && cell.linkUpstreamKbps != null) {
+                        "${formatRateKbps(cell.linkDownstreamKbps.toDouble())} / ${formatRateKbps(cell.linkUpstreamKbps.toDouble())}"
+                    } else "--"
+                )
+                KeyValueRow(
+                    "Mobile Rx / Tx",
+                    "${formatMobileBytes(cell.totalMobileRxBytes)} / ${formatMobileBytes(cell.totalMobileTxBytes)}"
+                )
+            }
+        }
     }
 }
 

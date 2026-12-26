@@ -9,6 +9,7 @@ import dev.adi.wlandroid.core.network.NetworkInfoProvider
 import dev.adi.wlandroid.core.network.PortScannerEngine
 import dev.adi.wlandroid.core.network.UtilitiesEngine
 import dev.adi.wlandroid.core.network.WebDnsEngine
+import dev.adi.wlandroid.core.network.WifiCellularEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -175,5 +176,28 @@ class NetworkUtilitiesTest {
         assertTrue(WebDnsEngine.isRedirectStatusCode(308))
         assertFalse(WebDnsEngine.isRedirectStatusCode(200))
         assertFalse(WebDnsEngine.isRedirectStatusCode(404))
+    }
+
+    @Test
+    fun cellularBandLookupComputesLteAndNrFrequencies() {
+        val b3 = WifiCellularEngine.lookupLteBandInfo(1300)
+        assertNotNull(b3)
+        assertEquals("B3 (1800 MHz)", b3?.band)
+        assertEquals("FDD", b3?.duplex)
+        assertEquals(1815.0, b3!!.freqDlMhz, 0.01)
+        assertEquals(1720.0, b3.freqUlMhz, 0.01)
+
+        val b40 = WifiCellularEngine.lookupLteBandInfo(38950)
+        assertNotNull(b40)
+        assertEquals("B40 (2300 MHz)", b40?.band)
+        assertEquals("TDD", b40?.duplex)
+        assertEquals(2330.0, b40!!.freqDlMhz, 0.01)
+        assertEquals(2330.0, b40.freqUlMhz, 0.01)
+
+        val n78 = WifiCellularEngine.lookupNrBandInfo(633334)
+        assertNotNull(n78)
+        assertEquals("n78 (3500 MHz)", n78?.band)
+        assertEquals("TDD", n78?.duplex)
+        assertEquals(3500.01, n78!!.freqDlMhz, 0.05)
     }
 }

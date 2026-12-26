@@ -93,7 +93,7 @@ data class PingUiState(
 )
 
 data class TracerouteUiState(
-    val host: String = "1.1.1.1",
+    val host: String = "",
     val resolvedIp: String? = null,
     val isIpv6: Boolean = false,
     val hops: List<TracerouteHop> = emptyList(),
@@ -225,9 +225,7 @@ class WlanDroidStateHolder(
     )
     val pingState: StateFlow<PingUiState> = _pingState.asStateFlow()
 
-    private val _tracerouteState = MutableStateFlow(
-        TracerouteUiState(host = settingsRepo.settings.value.defaultPingHost)
-    )
+    private val _tracerouteState = MutableStateFlow(TracerouteUiState())
     val tracerouteState: StateFlow<TracerouteUiState> = _tracerouteState.asStateFlow()
 
     private val _arpState = MutableStateFlow(ArpUiState())
@@ -474,7 +472,6 @@ class WlanDroidStateHolder(
         settingsRepo.update { it.copy(defaultPingHost = clean) }
         _toolsSummary.update { it.copy(pingTargetHost = clean, rollingPingSamples = emptyList()) }
         _pingState.update { it.copy(host = clean) }
-        _tracerouteState.update { it.copy(host = clean) }
     }
 
     fun updateDefaultPingCount(count: Int) {
@@ -487,7 +484,6 @@ class WlanDroidStateHolder(
         val defaults = settingsRepo.resetToDefaults()
         _toolsSummary.update { it.copy(pingTargetHost = defaults.defaultPingHost, rollingPingSamples = emptyList()) }
         _pingState.update { it.copy(host = defaults.defaultPingHost, packetCount = defaults.defaultPingCount) }
-        _tracerouteState.update { it.copy(host = defaults.defaultPingHost) }
     }
 
     fun refreshToolsTransport() {
@@ -1310,7 +1306,7 @@ class WlanDroidStateHolder(
 
     // --- Network & Wi-Fi Info ---
     fun setWifiTab(tab: Int) {
-        val clamped = tab.coerceIn(0, 1)
+        val clamped = tab.coerceIn(0, 2)
         _wifiState.update { it.copy(selectedTab = clamped) }
         if (clamped == 0 && _wifiState.value.publicGeo.isEmpty() && !_wifiState.value.publicGeoLoading) {
             refreshPublicNetworkInfo()

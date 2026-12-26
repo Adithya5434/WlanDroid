@@ -27,6 +27,7 @@ class SettingsRepository(context: Context) {
             keepScreenOn = prefs.getBoolean("keep_screen_on", false),
             defaultPingHost = prefs.getString("default_ping_host", "1.1.1.1")?.ifBlank { "1.1.1.1" } ?: "1.1.1.1",
             dashboardPingIntervalSec = prefs.getInt("dashboard_ping_interval_sec", 1).coerceIn(1, 5),
+            mobileRefreshIntervalSec = prefs.getInt("mobile_refresh_interval_sec", 2).coerceIn(1, 30),
             defaultPingCount = prefs.getInt("default_ping_count", 60).coerceIn(15, 120),
             lookupTracerouteGeo = prefs.getBoolean("lookup_traceroute_geo", true),
             lanConcurrency = prefs.getInt("lan_concurrency", 24).coerceIn(8, 64),
@@ -42,6 +43,7 @@ class SettingsRepository(context: Context) {
         val updated = raw.copy(
             defaultPingHost = raw.defaultPingHost.trim().ifBlank { "1.1.1.1" },
             dashboardPingIntervalSec = raw.dashboardPingIntervalSec.coerceIn(1, 5),
+            mobileRefreshIntervalSec = raw.mobileRefreshIntervalSec.coerceIn(1, 30),
             defaultPingCount = raw.defaultPingCount.coerceIn(15, 120),
             lanConcurrency = raw.lanConcurrency.coerceIn(8, 64),
             lanTimeoutMs = raw.lanTimeoutMs.coerceIn(100, 800),
@@ -67,6 +69,7 @@ class SettingsRepository(context: Context) {
             .putBoolean("keep_screen_on", updated.keepScreenOn)
             .putString("default_ping_host", updated.defaultPingHost)
             .putInt("dashboard_ping_interval_sec", updated.dashboardPingIntervalSec)
+            .putInt("mobile_refresh_interval_sec", updated.mobileRefreshIntervalSec)
             .putInt("default_ping_count", updated.defaultPingCount)
             .putBoolean("lookup_traceroute_geo", updated.lookupTracerouteGeo)
             .putInt("lan_concurrency", updated.lanConcurrency)

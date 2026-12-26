@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
@@ -75,7 +76,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import dev.adi.wlandroid.AppContainer
+import dev.adi.wlandroid.BuildConfig
 import dev.adi.wlandroid.core.model.AppThemeMode
+import dev.adi.wlandroid.ui.components.KeyValueRow
 import dev.adi.wlandroid.ui.components.NetCard
 import dev.adi.wlandroid.ui.components.SettingStepperRow
 import dev.adi.wlandroid.ui.components.SettingSwitchRow
@@ -269,6 +272,27 @@ fun SettingsTabScreen(container: AppContainer) {
                                 selected = cfg.dashboardPingIntervalSec == sec,
                                 onClick = { container.settings.update { it.copy(dashboardPingIntervalSec = sec) } },
                                 label = { Text("${sec}s", fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                }
+
+                SettingsDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Mobile Refresh", color = NetColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Network Mobile tab update rate", color = NetColors.TextSecondary, fontSize = 11.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf(1, 2, 5, 10).forEach { sec ->
+                            FilterChip(
+                                selected = cfg.mobileRefreshIntervalSec == sec,
+                                onClick = { container.settings.update { it.copy(mobileRefreshIntervalSec = sec) } },
+                                label = { Text("${sec}s", fontSize = 11.sp) }
                             )
                         }
                     }
@@ -500,6 +524,54 @@ fun SettingsTabScreen(container: AppContainer) {
                         Spacer(Modifier.width(4.dp))
                         Text("Restore Defaults", fontSize = 12.sp, maxLines = 1)
                     }
+                }
+            }
+
+            // --- 6. ABOUT ---
+            CategoryLabel("ABOUT")
+            NetCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "WlanDroid",
+                        color = NetColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    StatusPill(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        textColor = NetColors.Cyan,
+                        containerColor = NetColors.CyanDim
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Local network scanner, port scanner, and diagnostics toolkit for Android. All scan history stays on your device.",
+                    color = NetColors.TextSecondary,
+                    fontSize = 11.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                KeyValueRow("Version", "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
+                KeyValueRow("Package", context.packageName, copyable = true)
+                KeyValueRow("License", "Apache 2.0")
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Adithya5434/WlanDroid")).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runCatching { context.startActivity(intent) }
+                            .onFailure { Toast.makeText(context, "Could not open browser", Toast.LENGTH_SHORT).show() }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("github.com/Adithya5434/WlanDroid", fontSize = 12.sp, maxLines = 1)
                 }
             }
 
