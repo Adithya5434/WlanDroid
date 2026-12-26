@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.LocationOff
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -402,5 +404,68 @@ fun copyToClipboard(context: Context, label: String, text: String, showToast: Bo
     cm.setPrimaryClip(ClipData.newPlainText(label, text))
     if (showToast) {
         Toast.makeText(context, "Copied: $text", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+fun LocationOffWarning(
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.LocationOff,
+            contentDescription = null,
+            tint = NetColors.Rose,
+            modifier = Modifier.size(13.dp)
+        )
+        Text(
+            text = text,
+            color = NetColors.Rose,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+fun SavedLocationRow(
+    latitude: Double,
+    longitude: Double,
+    accuracyM: Float? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val coords = "%.6f, %.6f".format(latitude, longitude)
+    val accText = accuracyM?.let { " (±%.0fm)".format(it) } ?: ""
+    Row(
+        modifier = modifier
+            .clickable { copyToClipboard(context, "Coordinates", coords) }
+            .padding(top = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.LocationOn,
+            contentDescription = "Copy Coordinates",
+            tint = NetColors.Cyan,
+            modifier = Modifier.size(13.dp)
+        )
+        Text(
+            text = "$coords$accText",
+            color = NetColors.Cyan,
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace
+        )
+        Icon(
+            imageVector = Icons.Default.ContentCopy,
+            contentDescription = "Copy",
+            tint = NetColors.TextMuted,
+            modifier = Modifier.size(11.dp)
+        )
     }
 }

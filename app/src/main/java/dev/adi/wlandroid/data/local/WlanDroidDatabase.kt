@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "scan_snapshots")
@@ -21,7 +23,10 @@ data class ScanSnapshotEntity(
     val hostCount: Int,
     val durationMs: Long,
     val summaryJson: String,
-    val statusNote: String? = null
+    val statusNote: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val locationAccuracyM: Float? = null
 )
 
 @Entity(tableName = "known_hosts")
@@ -46,7 +51,10 @@ data class PortScanHistoryEntity(
     val openPortsSummary: String,
     val resultsJson: String,
     val durationMs: Long,
-    val statusNote: String? = null
+    val statusNote: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val locationAccuracyM: Float? = null
 )
 
 @Entity(tableName = "traceroute_history")
@@ -59,7 +67,10 @@ data class TracerouteHistoryEntity(
     val hopCount: Int,
     val responderCount: Int,
     val reachedDestination: Boolean,
-    val resultsJson: String
+    val resultsJson: String,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val locationAccuracyM: Float? = null
 )
 
 @Entity(tableName = "dns_history")
@@ -71,7 +82,10 @@ data class DnsHistoryEntity(
     val customDns: String,
     val recordCount: Int,
     val summaryText: String,
-    val resultsJson: String
+    val resultsJson: String,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val locationAccuracyM: Float? = null
 )
 
 @Entity(tableName = "whois_history")
@@ -81,7 +95,10 @@ data class WhoisHistoryEntity(
     val query: String,
     val lookupKind: String,
     val geoJson: String,
-    val rdapOutput: String
+    val rdapOutput: String,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val locationAccuracyM: Float? = null
 )
 
 @Dao
@@ -165,7 +182,7 @@ interface WlanDroidDao {
         DnsHistoryEntity::class,
         WhoisHistoryEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class WlanDroidDatabase : RoomDatabase() {
@@ -175,6 +192,23 @@ abstract class WlanDroidDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: WlanDroidDatabase? = null
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val tables = listOf(
+                    "scan_snapshots",
+                    "port_scan_history",
+                    "traceroute_history",
+                    "dns_history",
+                    "whois_history"
+                )
+                tables.forEach { table ->
+                    db.execSQL("ALTER TABLE $table ADD COLUMN latitude REAL")
+                    db.execSQL("ALTER TABLE $table ADD COLUMN longitude REAL")
+                    db.execSQL("ALTER TABLE $table ADD COLUMN locationAccuracyM REAL")
+                }
+            }
+        }
+
         fun getInstance(context: Context): WlanDroidDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -182,6 +216,7 @@ abstract class WlanDroidDatabase : RoomDatabase() {
                     WlanDroidDatabase::class.java,
                     "wlandroid.db"
                 )
+                    .addMigrations(MIGRATION_5_6)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }

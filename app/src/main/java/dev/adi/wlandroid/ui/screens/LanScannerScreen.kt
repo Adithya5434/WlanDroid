@@ -83,7 +83,9 @@ import dev.adi.wlandroid.core.network.UtilitiesEngine
 import dev.adi.wlandroid.data.local.ScanSnapshotEntity
 import dev.adi.wlandroid.ui.components.EmptyStateCard
 import dev.adi.wlandroid.ui.components.KeyValueRow
+import dev.adi.wlandroid.ui.components.LocationOffWarning
 import dev.adi.wlandroid.ui.components.NetCard
+import dev.adi.wlandroid.ui.components.SavedLocationRow
 import dev.adi.wlandroid.ui.components.StatusPill
 import dev.adi.wlandroid.ui.components.copyToClipboard
 import dev.adi.wlandroid.ui.theme.NetColors
@@ -104,6 +106,10 @@ fun LanScannerScreen(
     val scope = rememberCoroutineScope()
     val stateHolder = container.stateHolder
     val uiState by stateHolder.lanState.collectAsState()
+    val appSettings by container.settings.settings.collectAsState()
+    val locationWarning = if (appSettings.saveLocationEnabled && appSettings.saveLocationLanScan) {
+        stateHolder.locationWarningIfEnabled(appSettings.saveLocationLanScan)
+    } else null
     val lanSnapshots by container.database.dao().observeScanSnapshots().collectAsState(initial = emptyList())
     val dateFmt = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()) }
 
@@ -315,6 +321,10 @@ fun LanScannerScreen(
                     fontWeight = FontWeight.Medium
                 )
             }
+            locationWarning?.let { warn ->
+                Spacer(Modifier.height(6.dp))
+                LocationOffWarning(warn)
+            }
 
             Spacer(Modifier.height(10.dp))
             Row(
@@ -463,6 +473,113 @@ fun LanScannerScreen(
         }
     }
 
+    selectedSnapshot?.let { snap ->
+        val savedHosts = remember(snap.id) { UtilitiesEngine.parseHostsFromJson(snap.summaryJson) }
+        ModalBottomSheet(
+            onDismissRequest = { selectedSnapshot = null },
+            containerColor = NetColors.Surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = snap.subnetCidr,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = NetColors.Cyan
+                        )
+                        Text(
+                            text = "${snap.ssid ?: "LAN"} • ${savedHosts.size} IPs • ${dateFmt.format(Date(snap.timestampMs))}",
+                            fontSize = 12.sp,
+                            color = NetColors.TextSecondary
+                        )
+                        snap.statusNote?.let { note ->
+                            Text(
+                                text = note,
+                                fontSize = 11.sp,
+                                color = NetColors.Rose,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    IconButton(onClick = { copyToClipboard(context, "Subnet", snap.subnetCidr) }) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy Subnet", tint = NetColors.TextSecondary)
+                    }
+                }
+                if (snap.latitude != null && snap.longitude != null) {
+                    Spacer(Modifier.height(6.dp))
+                    SavedLocationRow(snap.latitude, snap.longitude, snap.locationAccuracyM)
+                }
+                Spacer(Modifier.height(10.dp))
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().height(340.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(savedHosts, key = { it.ip }) { h ->
+                        NetCard(
+                            modifier = Modifier.clickable { selectedHost = h }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = h.ip,
+                                        color = NetColors.TextPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                    val sub = buildString {
+                                        append(h.hostname ?: h.deviceType.label)
+                                        if (!h.vendor.isNullOrBlank()) append(" (${h.vendor})")
+                                        if (h.openPorts.isNotEmpty()) append(" • Ports: ${h.openPorts.joinToString(",")}")
+                                    }
+                                    Text(sub, color = NetColors.TextSecondary, fontSize = 12.sp)
+                                    if (!h.mac.isNullOrBlank() || h.rttMs != null) {
+                                        val meta = listOfNotNull(
+                                            h.mac,
+                                            h.rttMs?.let { "$it ms" },
+                                            h.discoverySource.takeIf { it.isNotBlank() }
+                                        ).joinToString(" • ")
+                                        Text(
+                                            text = meta,
+                                            color = NetColors.TextMuted,
+                                            fontSize = 10.sp,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { copyToClipboard(context, "IP", h.ip) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copy IP",
+                                        tint = NetColors.TextMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
     selectedHost?.let { host ->
         ModalBottomSheet(
             onDismissRequest = { selectedHost = null },
@@ -506,6 +623,9 @@ fun LanScannerScreen(
                 KeyValueRow("Vendor", host.vendor ?: "--")
                 KeyValueRow("Latency", host.rttMs?.let { "$it ms" } ?: "--")
                 KeyValueRow("Open Quick Ports", host.openPorts.joinToString(", ").ifEmpty { "None detected" })
+                if (host.services.isNotEmpty()) {
+                    KeyValueRow("Services", host.services.joinToString(", "))
+                }
                 KeyValueRow("Discovery Source", host.discoverySource)
 
                 Spacer(Modifier.height(14.dp))
@@ -516,6 +636,7 @@ fun LanScannerScreen(
                     Button(
                         onClick = {
                             selectedHost = null
+                            selectedSnapshot = null
                             onScanPorts(host.ip)
                         },
                         modifier = Modifier.weight(1f),
@@ -525,6 +646,7 @@ fun LanScannerScreen(
                     FilledTonalButton(
                         onClick = {
                             selectedHost = null
+                            selectedSnapshot = null
                             onPingHost(host.ip)
                         },
                         modifier = Modifier.weight(1f)
@@ -542,91 +664,6 @@ fun LanScannerScreen(
                 }
 
                 Spacer(Modifier.height(20.dp))
-            }
-        }
-    }
-
-    selectedSnapshot?.let { snap ->
-        val savedHosts = remember(snap.id) { UtilitiesEngine.parseHostsFromJson(snap.summaryJson) }
-        ModalBottomSheet(
-            onDismissRequest = { selectedSnapshot = null },
-            containerColor = NetColors.Surface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = snap.subnetCidr,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = NetColors.Cyan
-                        )
-                        Text(
-                            text = "${snap.ssid ?: "LAN"} • ${savedHosts.size} IPs • ${dateFmt.format(Date(snap.timestampMs))}",
-                            fontSize = 12.sp,
-                            color = NetColors.TextSecondary
-                        )
-                        snap.statusNote?.let { note ->
-                            Text(
-                                text = note,
-                                fontSize = 11.sp,
-                                color = NetColors.Rose,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                    IconButton(onClick = { copyToClipboard(context, "Subnet", snap.subnetCidr) }) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy Subnet", tint = NetColors.TextSecondary)
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().height(340.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(savedHosts, key = { it.ip }) { h ->
-                        NetCard(
-                            modifier = Modifier.clickable { copyToClipboard(context, "IP", h.ip) }
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = h.ip,
-                                        color = NetColors.TextPrimary,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                    val sub = buildString {
-                                        append(h.hostname ?: h.deviceType.label)
-                                        if (!h.vendor.isNullOrBlank()) append(" (${h.vendor})")
-                                        if (h.openPorts.isNotEmpty()) append(" • Ports: ${h.openPorts.joinToString(",")}")
-                                    }
-                                    Text(sub, color = NetColors.TextSecondary, fontSize = 12.sp)
-                                }
-                                Icon(
-                                    imageVector = Icons.Default.ContentCopy,
-                                    contentDescription = "Copy IP",
-                                    tint = NetColors.TextMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
             }
         }
     }

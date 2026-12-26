@@ -140,6 +140,10 @@ object UtilitiesEngine {
                     put("vendor", h.vendor ?: JSONObject.NULL)
                     put("rttMs", h.rttMs ?: JSONObject.NULL)
                     put("openPorts", JSONArray(h.openPorts))
+                    put("services", JSONArray(h.services))
+                    put("isGateway", h.isGateway)
+                    put("isLocalDevice", h.isLocalDevice)
+                    put("isNew", h.isNew)
                     put("source", h.discoverySource)
                 }
             )
@@ -159,17 +163,27 @@ object UtilitiesEngine {
                     val ports = if (portsArr != null) {
                         (0 until portsArr.length()).map { portsArr.optInt(it) }
                     } else emptyList()
+                    val servicesArr = obj.optJSONArray("services")
+                    val services = if (servicesArr != null) {
+                        (0 until servicesArr.length()).mapNotNull {
+                            servicesArr.optString(it, "").takeIf { s -> s.isNotBlank() && s != "null" }
+                        }
+                    } else emptyList()
                     val typeName = obj.optString("deviceType", DeviceType.UNKNOWN.name)
                     val type = DeviceType.entries.firstOrNull { it.name == typeName } ?: DeviceType.UNKNOWN
                     add(
                         DiscoveredHost(
                             ip = obj.optString("ip", ""),
-                            hostname = obj.optString("hostname", "").ifBlank { null }.takeIf { it != "null" },
-                            mac = obj.optString("mac", "").ifBlank { null }.takeIf { it != "null" },
-                            vendor = obj.optString("vendor", "").ifBlank { null }.takeIf { it != "null" },
+                            hostname = if (obj.isNull("hostname")) null else obj.optString("hostname", "").ifBlank { null },
+                            mac = if (obj.isNull("mac")) null else obj.optString("mac", "").ifBlank { null },
+                            vendor = if (obj.isNull("vendor")) null else obj.optString("vendor", "").ifBlank { null },
                             rttMs = if (obj.isNull("rttMs")) null else obj.optLong("rttMs"),
                             openPorts = ports,
+                            services = services,
                             deviceType = type,
+                            isGateway = obj.optBoolean("isGateway", false),
+                            isLocalDevice = obj.optBoolean("isLocalDevice", false),
+                            isNew = obj.optBoolean("isNew", false),
                             discoverySource = obj.optString("source", "Saved")
                         )
                     )

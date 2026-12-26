@@ -59,7 +59,9 @@ import androidx.compose.ui.unit.sp
 import dev.adi.wlandroid.AppContainer
 import dev.adi.wlandroid.ui.components.EmptyStateCard
 import dev.adi.wlandroid.ui.components.KeyValueRow
+import dev.adi.wlandroid.ui.components.LocationOffWarning
 import dev.adi.wlandroid.ui.components.NetCard
+import dev.adi.wlandroid.ui.components.SavedLocationRow
 import dev.adi.wlandroid.ui.components.StatusPill
 import dev.adi.wlandroid.ui.components.ToolTopBar
 import dev.adi.wlandroid.ui.components.copyToClipboard
@@ -78,6 +80,10 @@ fun DnsLookupScreen(
     val scope = rememberCoroutineScope()
     val stateHolder = container.stateHolder
     val st by stateHolder.dnsState.collectAsState()
+    val appSettings by container.settings.settings.collectAsState()
+    val locationWarning = if (appSettings.saveLocationEnabled && appSettings.saveLocationDns) {
+        stateHolder.locationWarningIfEnabled(appSettings.saveLocationDns)
+    } else null
     val dnsHistory by container.database.dao().observeDnsHistory().collectAsState(initial = emptyList())
     val dateFmt = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()) }
     var subTab by remember { mutableIntStateOf(0) } // 0 = Records, 1 = History
@@ -136,6 +142,10 @@ fun DnsLookupScreen(
             st.errorMsg?.let {
                 Spacer(Modifier.height(6.dp))
                 Text(it, color = NetColors.Amber, fontSize = 12.sp)
+            }
+            locationWarning?.let { warn ->
+                Spacer(Modifier.height(6.dp))
+                LocationOffWarning(warn)
             }
         }
 
@@ -257,6 +267,9 @@ fun DnsLookupScreen(
                                         color = NetColors.TextSecondary,
                                         fontSize = 11.sp
                                     )
+                                    if (item.latitude != null && item.longitude != null) {
+                                        SavedLocationRow(item.latitude, item.longitude, item.locationAccuracyM)
+                                    }
                                 }
                                 IconButton(onClick = {
                                     scope.launch { container.database.dao().deleteDnsHistory(item.id) }
@@ -281,6 +294,10 @@ fun WhoisGeoIpScreen(
     val scope = rememberCoroutineScope()
     val stateHolder = container.stateHolder
     val st by stateHolder.whoisState.collectAsState()
+    val appSettings by container.settings.settings.collectAsState()
+    val locationWarning = if (appSettings.saveLocationEnabled && appSettings.saveLocationWhois) {
+        stateHolder.locationWarningIfEnabled(appSettings.saveLocationWhois)
+    } else null
     val whoisHistory by container.database.dao().observeWhoisHistory().collectAsState(initial = emptyList())
     val dateFmt = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()) }
     var subTab by remember { mutableIntStateOf(0) } // 0 = Results, 1 = History
@@ -375,6 +392,10 @@ fun WhoisGeoIpScreen(
                 color = NetColors.TextMuted,
                 fontSize = 11.sp
             )
+            locationWarning?.let { warn ->
+                Spacer(Modifier.height(6.dp))
+                LocationOffWarning(warn)
+            }
             if (st.loading) {
                 Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(
@@ -486,6 +507,9 @@ fun WhoisGeoIpScreen(
                                         color = NetColors.TextSecondary,
                                         fontSize = 11.sp
                                     )
+                                    if (item.latitude != null && item.longitude != null) {
+                                        SavedLocationRow(item.latitude, item.longitude, item.locationAccuracyM)
+                                    }
                                 }
                                 IconButton(onClick = {
                                     scope.launch { container.database.dao().deleteWhoisHistory(item.id) }

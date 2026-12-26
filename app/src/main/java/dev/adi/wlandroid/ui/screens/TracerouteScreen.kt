@@ -68,7 +68,9 @@ import dev.adi.wlandroid.AppContainer
 import dev.adi.wlandroid.core.model.TracerouteHop
 import dev.adi.wlandroid.ui.components.EmptyStateCard
 import dev.adi.wlandroid.ui.components.KeyValueRow
+import dev.adi.wlandroid.ui.components.LocationOffWarning
 import dev.adi.wlandroid.ui.components.NetCard
+import dev.adi.wlandroid.ui.components.SavedLocationRow
 import dev.adi.wlandroid.ui.components.StatusPill
 import dev.adi.wlandroid.ui.components.ToolTopBar
 import dev.adi.wlandroid.ui.components.copyToClipboard
@@ -85,6 +87,10 @@ fun TracerouteScreen(
     val scope = rememberCoroutineScope()
     val stateHolder = container.stateHolder
     val st by stateHolder.tracerouteState.collectAsState()
+    val appSettings by container.settings.settings.collectAsState()
+    val locationWarning = if (appSettings.saveLocationEnabled && appSettings.saveLocationTraceroute) {
+        stateHolder.locationWarningIfEnabled(appSettings.saveLocationTraceroute)
+    } else null
     val traceHistory by container.database.dao().observeTracerouteHistory().collectAsState(initial = emptyList())
     val dateFmt = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()) }
     var expandedHop by remember { mutableStateOf<Int?>(null) }
@@ -153,6 +159,10 @@ fun TracerouteScreen(
             st.errorMsg?.let { err ->
                 Spacer(Modifier.height(6.dp))
                 Text(err, color = NetColors.Rose, fontSize = 12.sp)
+            }
+            locationWarning?.let { warn ->
+                Spacer(Modifier.height(6.dp))
+                LocationOffWarning(warn)
             }
 
             if (st.resolvedIp != null || st.isRunning) {
@@ -279,6 +289,9 @@ fun TracerouteScreen(
                                         color = NetColors.TextSecondary,
                                         fontSize = 11.sp
                                     )
+                                    if (item.latitude != null && item.longitude != null) {
+                                        SavedLocationRow(item.latitude, item.longitude, item.locationAccuracyM)
+                                    }
                                 }
                                 IconButton(onClick = {
                                     scope.launch { container.database.dao().deleteTracerouteHistory(item.id) }

@@ -34,7 +34,13 @@ class SettingsRepository(context: Context) {
             lanTimeoutMs = prefs.getInt("lan_timeout_ms", 200).coerceIn(100, 800),
             portConcurrency = prefs.getInt("port_concurrency", 48).coerceIn(16, 128),
             portTimeoutMs = prefs.getInt("port_timeout_ms", 350).coerceIn(150, 1500),
-            grabPortBanners = prefs.getBoolean("grab_port_banners", true)
+            grabPortBanners = prefs.getBoolean("grab_port_banners", true),
+            saveLocationEnabled = prefs.getBoolean("save_location_enabled", false),
+            saveLocationLanScan = prefs.getBoolean("save_location_lan_scan", true),
+            saveLocationPortScan = prefs.getBoolean("save_location_port_scan", true),
+            saveLocationTraceroute = prefs.getBoolean("save_location_traceroute", true),
+            saveLocationDns = prefs.getBoolean("save_location_dns", true),
+            saveLocationWhois = prefs.getBoolean("save_location_whois", true)
         )
     }
 
@@ -77,6 +83,12 @@ class SettingsRepository(context: Context) {
             .putInt("port_concurrency", updated.portConcurrency)
             .putInt("port_timeout_ms", updated.portTimeoutMs)
             .putBoolean("grab_port_banners", updated.grabPortBanners)
+            .putBoolean("save_location_enabled", updated.saveLocationEnabled)
+            .putBoolean("save_location_lan_scan", updated.saveLocationLanScan)
+            .putBoolean("save_location_port_scan", updated.saveLocationPortScan)
+            .putBoolean("save_location_traceroute", updated.saveLocationTraceroute)
+            .putBoolean("save_location_dns", updated.saveLocationDns)
+            .putBoolean("save_location_whois", updated.saveLocationWhois)
             .apply()
     }
 

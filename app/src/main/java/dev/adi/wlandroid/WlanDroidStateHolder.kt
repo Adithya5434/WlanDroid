@@ -23,8 +23,10 @@ import dev.adi.wlandroid.core.model.TracerouteHop
 import dev.adi.wlandroid.core.model.WifiAccessPoint
 import dev.adi.wlandroid.core.model.WifiStatus
 import dev.adi.wlandroid.core.network.DiagnosticsEngine
+import dev.adi.wlandroid.core.network.GeoStamp
 import dev.adi.wlandroid.core.network.LanScanEvent
 import dev.adi.wlandroid.core.network.LanScannerEngine
+import dev.adi.wlandroid.core.network.LocationSnapshotProvider
 import dev.adi.wlandroid.core.network.NetworkInfoProvider
 import dev.adi.wlandroid.core.network.PortScanEvent
 import dev.adi.wlandroid.core.network.PortScannerEngine
@@ -207,6 +209,19 @@ class WlanDroidStateHolder(
     private val ouiLookup: OuiLookupEngine
 ) {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val locationProvider = LocationSnapshotProvider(context)
+
+    fun locationWarningIfEnabled(perToolEnabled: Boolean): String? {
+        val cfg = settingsRepo.settings.value
+        if (!cfg.saveLocationEnabled || !perToolEnabled) return null
+        return locationProvider.unavailableReason()
+    }
+
+    private suspend fun captureGeoIfEnabled(perToolEnabled: Boolean): GeoStamp? {
+        val cfg = settingsRepo.settings.value
+        if (!cfg.saveLocationEnabled || !perToolEnabled) return null
+        return locationProvider.captureCurrentLocation()
+    }
 
     private val _scannerTab = MutableStateFlow(0) // 0 = LAN Scanner, 1 = Port Scanner
     val scannerTab: StateFlow<Int> = _scannerTab.asStateFlow()
@@ -429,6 +444,7 @@ class WlanDroidStateHolder(
                     }
                 )
             }
+            val geo = captureGeoIfEnabled(settingsRepo.settings.value.saveLocationLanScan)
             dao.insertScanSnapshot(
                 ScanSnapshotEntity(
                     timestampMs = now,
@@ -437,7 +453,10 @@ class WlanDroidStateHolder(
                     hostCount = partialHosts.size,
                     durationMs = durationMs,
                     summaryJson = UtilitiesEngine.exportHostsAsJson(disconnectedNet.subnetCidr, partialHosts),
-                    statusNote = note
+                    statusNote = note,
+                    latitude = geo?.latitude,
+                    longitude = geo?.longitude,
+                    locationAccuracyM = geo?.accuracyM
                 )
             )
         }
@@ -622,6 +641,7 @@ class WlanDroidStateHolder(
                                     )
                                 }
                             )
+                            val geo = captureGeoIfEnabled(settingsRepo.settings.value.saveLocationLanScan)
                             dao.insertScanSnapshot(
                                 ScanSnapshotEntity(
                                     timestampMs = now,
@@ -629,7 +649,10 @@ class WlanDroidStateHolder(
                                     ssid = currentSel.ssid ?: currentSel.transportLabel,
                                     hostCount = ev.hosts.size,
                                     durationMs = ev.durationMs,
-                                    summaryJson = UtilitiesEngine.exportHostsAsJson(cidr, ev.hosts)
+                                    summaryJson = UtilitiesEngine.exportHostsAsJson(cidr, ev.hosts),
+                                    latitude = geo?.latitude,
+                                    longitude = geo?.longitude,
+                                    locationAccuracyM = geo?.accuracyM
                                 )
                             )
                         }
@@ -685,6 +708,7 @@ class WlanDroidStateHolder(
                         }
                     )
                 }
+                val geo = captureGeoIfEnabled(settingsRepo.settings.value.saveLocationLanScan)
                 dao.insertScanSnapshot(
                     ScanSnapshotEntity(
                         timestampMs = now,
@@ -693,7 +717,10 @@ class WlanDroidStateHolder(
                         hostCount = partialHosts.size,
                         durationMs = durationMs,
                         summaryJson = UtilitiesEngine.exportHostsAsJson(stoppedNet.subnetCidr, partialHosts),
-                        statusNote = note
+                        statusNote = note,
+                        latitude = geo?.latitude,
+                        longitude = geo?.longitude,
+                        locationAccuracyM = geo?.accuracyM
                     )
                 )
             }
@@ -812,6 +839,7 @@ class WlanDroidStateHolder(
                             _portState.update {
                                 it.copy(openPorts = ev.results, isScanning = false, progress = 1f)
                             }
+                            val geo = captureGeoIfEnabled(settingsRepo.settings.value.saveLocationPortScan)
                             database.dao().insertPortHistory(
                                 PortScanHistoryEntity(
                                     timestampMs = System.currentTimeMillis(),
@@ -822,7 +850,10 @@ class WlanDroidStateHolder(
                                     openPortsSummary = ev.results.take(30).joinToString(", ") { "${it.port}/${it.serviceName}" },
                                     resultsJson = UtilitiesEngine.exportPortsAsJson(ev.results),
                                     durationMs = ev.durationMs,
-                                    statusNote = null
+                                    statusNote = null,
+                                    latitude = geo?.latitude,
+                                    longitude = geo?.longitude,
+                                    locationAccuracyM = geo?.accuracyM
                                 )
                             )
                         }
@@ -861,6 +892,7 @@ class WlanDroidStateHolder(
         if (wasScanning && host.isNotBlank()) {
             val note = if (total > 0) "Stopped by user ($scanned/$total ports scanned)" else "Stopped by user"
             appScope.launch {
+                val geo = captureGeoIfEnabled(settingsRepo.settings.value.saveLocationPortScan)
                 database.dao().insertPortHistory(
                     PortScanHistoryEntity(
                         timestampMs = System.currentTimeMillis(),
@@ -871,7 +903,10 @@ class WlanDroidStateHolder(
                         openPortsSummary = openList.take(30).joinToString(", ") { "${it.port}/${it.serviceName}" },
                         resultsJson = UtilitiesEngine.exportPortsAsJson(openList),
                         durationMs = durationMs,
-                        statusNote = note
+                        statusNote = note,
+                        latitude = geo?.latitude,
+                        longitude = geo?.longitude,
+                        locationAccuracyM = geo?.accuracyM
                     )
                 )
             }
@@ -1006,6 +1041,7 @@ class WlanDroidStateHolder(
                                 }
                                 if (ev.completed && !savedHistory && ev.hops.isNotEmpty()) {
                                     savedHistory = true
+                                    val geo = captureGeoIfEnabled(settingsRepo.settings.value.saveLocationTraceroute)
                                     database.dao().insertTracerouteHistory(
                                         TracerouteHistoryEntity(
                                             timestampMs = System.currentTimeMillis(),
@@ -1015,7 +1051,10 @@ class WlanDroidStateHolder(
                                             hopCount = ev.hops.size,
                                             responderCount = ev.hops.count { it.ip != null },
                                             reachedDestination = ev.hops.any { it.isDestination },
-                                            resultsJson = UtilitiesEngine.exportTracerouteHopsAsJson(ev.hops)
+                                            resultsJson = UtilitiesEngine.exportTracerouteHopsAsJson(ev.hops),
+                                            latitude = geo?.latitude,
+                                            longitude = geo?.longitude,
+                                            locationAccuracyM = geo?.accuracyM
                                         )
                                     )
                                 }
@@ -1028,6 +1067,7 @@ class WlanDroidStateHolder(
                         }
                     }
                 if (!savedHistory && latestHops.isNotEmpty()) {
+                    val geo = captureGeoIfEnabled(settingsRepo.settings.value.saveLocationTraceroute)
                     database.dao().insertTracerouteHistory(
                         TracerouteHistoryEntity(
                             timestampMs = System.currentTimeMillis(),
@@ -1037,7 +1077,10 @@ class WlanDroidStateHolder(
                             hopCount = latestHops.size,
                             responderCount = latestHops.count { it.ip != null },
                             reachedDestination = latestHops.any { it.isDestination },
-                            resultsJson = UtilitiesEngine.exportTracerouteHopsAsJson(latestHops)
+                            resultsJson = UtilitiesEngine.exportTracerouteHopsAsJson(latestHops),
+                            latitude = geo?.latitude,
+                            longitude = geo?.longitude,
+                            locationAccuracyM = geo?.accuracyM
                         )
                     )
                 }
@@ -1126,6 +1169,7 @@ class WlanDroidStateHolder(
                     )
                 }
                 val summary = res.map { it.value }.distinct().take(2).joinToString(", ").ifBlank { "No records" }
+                val geo = captureGeoIfEnabled(settingsRepo.settings.value.saveLocationDns)
                 database.dao().insertDnsHistory(
                     DnsHistoryEntity(
                         timestampMs = System.currentTimeMillis(),
@@ -1134,7 +1178,10 @@ class WlanDroidStateHolder(
                         customDns = st.customDns.trim(),
                         recordCount = res.size,
                         summaryText = summary,
-                        resultsJson = UtilitiesEngine.exportDnsRecordsAsJson(res)
+                        resultsJson = UtilitiesEngine.exportDnsRecordsAsJson(res),
+                        latitude = geo?.latitude,
+                        longitude = geo?.longitude,
+                        locationAccuracyM = geo?.accuracyM
                     )
                 )
             }.onFailure { err ->
@@ -1175,13 +1222,17 @@ class WlanDroidStateHolder(
             val out = runCatching { webDns.lookupRdapOrWhois(q) }
                 .getOrElse { "Lookup failed: ${it.message}" }
             _whoisState.update { it.copy(rdapOutput = out, loading = false) }
+            val geo = captureGeoIfEnabled(settingsRepo.settings.value.saveLocationWhois)
             database.dao().insertWhoisHistory(
                 WhoisHistoryEntity(
                     timestampMs = System.currentTimeMillis(),
                     query = q,
                     lookupKind = "RDAP / WHOIS",
                     geoJson = UtilitiesEngine.exportStringMapAsJson(emptyMap()),
-                    rdapOutput = out
+                    rdapOutput = out,
+                    latitude = geo?.latitude,
+                    longitude = geo?.longitude,
+                    locationAccuracyM = geo?.accuracyM
                 )
             )
         }
@@ -1218,13 +1269,17 @@ class WlanDroidStateHolder(
                 _whoisState.update {
                     it.copy(rdapOutput = rdapOut, loading = false)
                 }
+                val geo = captureGeoIfEnabled(settingsRepo.settings.value.saveLocationWhois)
                 database.dao().insertWhoisHistory(
                     WhoisHistoryEntity(
                         timestampMs = System.currentTimeMillis(),
                         query = finalQuery,
                         lookupKind = "My Public IP (WHOIS + GeoIP)",
                         geoJson = UtilitiesEngine.exportStringMapAsJson(map),
-                        rdapOutput = rdapOut
+                        rdapOutput = rdapOut,
+                        latitude = geo?.latitude,
+                        longitude = geo?.longitude,
+                        locationAccuracyM = geo?.accuracyM
                     )
                 )
             } else {
@@ -1236,13 +1291,17 @@ class WlanDroidStateHolder(
                     )
                 }
                 if (finalQuery.isNotBlank() && !map.containsKey("Error")) {
+                    val geo = captureGeoIfEnabled(settingsRepo.settings.value.saveLocationWhois)
                     database.dao().insertWhoisHistory(
                         WhoisHistoryEntity(
                             timestampMs = System.currentTimeMillis(),
                             query = finalQuery,
                             lookupKind = if (useMyIp) "My Public IP" else "GeoIP / ASN",
                             geoJson = UtilitiesEngine.exportStringMapAsJson(map),
-                            rdapOutput = ""
+                            rdapOutput = "",
+                            latitude = geo?.latitude,
+                            longitude = geo?.longitude,
+                            locationAccuracyM = geo?.accuracyM
                         )
                     )
                 }

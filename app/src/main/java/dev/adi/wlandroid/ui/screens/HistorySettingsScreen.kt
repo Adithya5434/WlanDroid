@@ -79,6 +79,7 @@ import dev.adi.wlandroid.AppContainer
 import dev.adi.wlandroid.BuildConfig
 import dev.adi.wlandroid.core.model.AppThemeMode
 import dev.adi.wlandroid.ui.components.KeyValueRow
+import dev.adi.wlandroid.ui.components.LocationOffWarning
 import dev.adi.wlandroid.ui.components.NetCard
 import dev.adi.wlandroid.ui.components.SettingStepperRow
 import dev.adi.wlandroid.ui.components.SettingSwitchRow
@@ -426,7 +427,76 @@ fun SettingsTabScreen(container: AppContainer) {
                 }
             }
 
-            // --- 4. PERMISSIONS ---
+            // --- 4. LOCATION TAGGING ---
+            CategoryLabel("LOCATION TAGGING")
+            NetCard {
+                SettingSwitchRow(
+                    title = "Save Geolocation with History",
+                    subtitle = "Attach GPS/network coords locally to saved scans",
+                    checked = cfg.saveLocationEnabled,
+                    onCheckedChange = { checked ->
+                        container.settings.update { it.copy(saveLocationEnabled = checked) }
+                    }
+                )
+                val locWarn = if (cfg.saveLocationEnabled) {
+                    container.stateHolder.locationWarningIfEnabled(true)
+                } else null
+                locWarn?.let { warn ->
+                    Spacer(Modifier.height(6.dp))
+                    LocationOffWarning(warn)
+                }
+                AnimatedVisibility(visible = cfg.saveLocationEnabled) {
+                    Column(modifier = Modifier.padding(top = 6.dp)) {
+                        SettingsDivider()
+                        SettingSwitchRow(
+                            title = "LAN Scanner",
+                            subtitle = "Save coordinates with subnet snapshots",
+                            checked = cfg.saveLocationLanScan,
+                            onCheckedChange = { checked ->
+                                container.settings.update { it.copy(saveLocationLanScan = checked) }
+                            }
+                        )
+                        SettingsDivider()
+                        SettingSwitchRow(
+                            title = "Port Scanner",
+                            subtitle = "Save coordinates with port scan history",
+                            checked = cfg.saveLocationPortScan,
+                            onCheckedChange = { checked ->
+                                container.settings.update { it.copy(saveLocationPortScan = checked) }
+                            }
+                        )
+                        SettingsDivider()
+                        SettingSwitchRow(
+                            title = "Traceroute",
+                            subtitle = "Save coordinates with route traces",
+                            checked = cfg.saveLocationTraceroute,
+                            onCheckedChange = { checked ->
+                                container.settings.update { it.copy(saveLocationTraceroute = checked) }
+                            }
+                        )
+                        SettingsDivider()
+                        SettingSwitchRow(
+                            title = "DNS Lookup",
+                            subtitle = "Save coordinates with DNS queries",
+                            checked = cfg.saveLocationDns,
+                            onCheckedChange = { checked ->
+                                container.settings.update { it.copy(saveLocationDns = checked) }
+                            }
+                        )
+                        SettingsDivider()
+                        SettingSwitchRow(
+                            title = "WHOIS / RDAP & GeoIP",
+                            subtitle = "Save coordinates with WHOIS & IP lookups",
+                            checked = cfg.saveLocationWhois,
+                            onCheckedChange = { checked ->
+                                container.settings.update { it.copy(saveLocationWhois = checked) }
+                            }
+                        )
+                    }
+                }
+            }
+
+            // --- 5. PERMISSIONS ---
             CategoryLabel("PERMISSIONS")
             NetCard(borderColor = if (allPermsGranted) NetColors.Border else NetColors.Amber) {
                 Row(

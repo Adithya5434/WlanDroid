@@ -61,7 +61,9 @@ import dev.adi.wlandroid.core.network.UtilitiesEngine
 import dev.adi.wlandroid.data.local.PortScanHistoryEntity
 import dev.adi.wlandroid.ui.components.EmptyStateCard
 import dev.adi.wlandroid.ui.components.KeyValueRow
+import dev.adi.wlandroid.ui.components.LocationOffWarning
 import dev.adi.wlandroid.ui.components.NetCard
+import dev.adi.wlandroid.ui.components.SavedLocationRow
 import dev.adi.wlandroid.ui.components.StatusPill
 import dev.adi.wlandroid.ui.components.copyToClipboard
 import dev.adi.wlandroid.ui.theme.NetColors
@@ -80,6 +82,10 @@ fun PortScannerScreen(
     val scope = rememberCoroutineScope()
     val stateHolder = container.stateHolder
     val uiState by stateHolder.portState.collectAsState()
+    val appSettings by container.settings.settings.collectAsState()
+    val locationWarning = if (appSettings.saveLocationEnabled && appSettings.saveLocationPortScan) {
+        stateHolder.locationWarningIfEnabled(appSettings.saveLocationPortScan)
+    } else null
     val portHistory by container.database.dao().observePortHistory().collectAsState(initial = emptyList())
     val dateFmt = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()) }
 
@@ -180,6 +186,10 @@ fun PortScannerScreen(
             uiState.errorMsg?.let { err ->
                 Spacer(Modifier.height(8.dp))
                 Text(err, color = NetColors.Rose, fontSize = 12.sp)
+            }
+            locationWarning?.let { warn ->
+                Spacer(Modifier.height(6.dp))
+                LocationOffWarning(warn)
             }
 
             if (uiState.isScanning || uiState.totalPorts > 0) {
@@ -354,6 +364,9 @@ fun PortScannerScreen(
                                         fontWeight = FontWeight.Medium
                                     )
                                 }
+                                if (item.latitude != null && item.longitude != null) {
+                                    SavedLocationRow(item.latitude, item.longitude, item.locationAccuracyM)
+                                }
                             }
                             IconButton(onClick = {
                                 scope.launch { container.database.dao().deletePortHistory(item.id) }
@@ -404,6 +417,9 @@ fun PortScannerScreen(
                                 color = NetColors.Rose,
                                 fontWeight = FontWeight.Medium
                             )
+                        }
+                        if (item.latitude != null && item.longitude != null) {
+                            SavedLocationRow(item.latitude, item.longitude, item.locationAccuracyM)
                         }
                     }
                     IconButton(onClick = { copyToClipboard(context, "IP", displayIp) }) {

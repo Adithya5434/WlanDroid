@@ -26,7 +26,13 @@ data class AppSettings(
     val lanTimeoutMs: Int = 200,
     val portConcurrency: Int = 48,
     val portTimeoutMs: Int = 350,
-    val grabPortBanners: Boolean = true
+    val grabPortBanners: Boolean = true,
+    val saveLocationEnabled: Boolean = false,
+    val saveLocationLanScan: Boolean = true,
+    val saveLocationPortScan: Boolean = true,
+    val saveLocationTraceroute: Boolean = true,
+    val saveLocationDns: Boolean = true,
+    val saveLocationWhois: Boolean = true
 )
 
 data class ArpEntry(
