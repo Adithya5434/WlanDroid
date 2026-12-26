@@ -11,6 +11,8 @@ import dev.adi.wlandroid.core.model.DiscoveredHost
 import dev.adi.wlandroid.core.model.DnsRecordItem
 import dev.adi.wlandroid.core.model.GeneratedSubnet
 import dev.adi.wlandroid.core.model.HttpRedirectResult
+import dev.adi.wlandroid.core.model.ProxyTestResult
+import dev.adi.wlandroid.core.model.ProxyType
 import dev.adi.wlandroid.core.model.InterfaceInfo
 import dev.adi.wlandroid.core.model.NetworkSummary
 import dev.adi.wlandroid.core.model.PingSample
@@ -156,6 +158,19 @@ data class RedirectUiState(
     val errorMsg: String? = null
 )
 
+data class ProxyUiState(
+    val host: String = "",
+    val portText: String = "8080",
+    val proxyType: ProxyType = ProxyType.HTTP,
+    val username: String = "",
+    val password: String = "",
+    val testUrl: String = WebDnsEngine.DEFAULT_PROXY_TEST_URL,
+    val isTesting: Boolean = false,
+    val result: ProxyTestResult? = null,
+    val errorMsg: String? = null,
+    val authExpanded: Boolean = false
+)
+
 data class SpeedUiState(
     val result: SpeedTestResult = SpeedTestResult(),
     val running: Boolean = false
@@ -258,6 +273,9 @@ class WlanDroidStateHolder(
     private val _redirectState = MutableStateFlow(RedirectUiState())
     val redirectState: StateFlow<RedirectUiState> = _redirectState.asStateFlow()
 
+    private val _proxyState = MutableStateFlow(ProxyUiState())
+    val proxyState: StateFlow<ProxyUiState> = _proxyState.asStateFlow()
+
     private val _speedState = MutableStateFlow(SpeedUiState())
     val speedState: StateFlow<SpeedUiState> = _speedState.asStateFlow()
 
@@ -295,6 +313,7 @@ class WlanDroidStateHolder(
     private var tracerouteJob: Job? = null
     private var speedJob: Job? = null
     private var redirectJob: Job? = null
+    private var proxyJob: Job? = null
     private var ouiSearchJob: Job? = null
     private var activeScanSummary: NetworkSummary? = null
     private var activeScanStartMs: Long = 0L
@@ -1342,6 +1361,108 @@ class WlanDroidStateHolder(
         redirectJob?.cancel()
         redirectJob = null
         _redirectState.update { it.copy(isLoading = false) }
+    }
+
+    // --- Proxy Tester ---
+    fun setProxyHost(raw: String) {
+        if (_proxyState.value.isTesting) return
+        val shouldParseUrl = raw.contains("://") || raw.contains("@") ||
+            (raw.count { it == ':' } == 1 &&
+                raw.substringAfter(':').isNotEmpty() &&
+                raw.substringAfter(':').all { it.isDigit() })
+        if (shouldParseUrl) {
+            val parsed = WebDnsEngine.parseProxyInput(raw)
+            val hasCreds = !parsed.username.isNullOrBlank() || !parsed.password.isNullOrBlank()
+            _proxyState.update { st ->
+                st.copy(
+                    host = parsed.host,
+                    portText = parsed.port?.toString() ?: st.portText,
+                    proxyType = parsed.type ?: st.proxyType,
+                    username = parsed.username ?: st.username,
+                    password = parsed.password ?: st.password,
+                    authExpanded = if (hasCreds) true else st.authExpanded
+                )
+            }
+        } else {
+            _proxyState.update { it.copy(host = raw) }
+        }
+    }
+
+    fun setProxyAuthExpanded(expanded: Boolean) {
+        _proxyState.update { it.copy(authExpanded = expanded) }
+    }
+
+    fun setProxyPort(port: String) {
+        if (!_proxyState.value.isTesting) {
+            _proxyState.update { it.copy(portText = port.filter { ch -> ch.isDigit() }.take(5)) }
+        }
+    }
+
+    fun setProxyType(type: ProxyType) {
+        if (!_proxyState.value.isTesting) {
+            _proxyState.update { st ->
+                val isSocks = type == ProxyType.SOCKS4 || type == ProxyType.SOCKS5
+                val defaultPort = when {
+                    isSocks && st.portText == "8080" -> "1080"
+                    !isSocks && st.portText == "1080" -> "8080"
+                    else -> st.portText
+                }
+                st.copy(proxyType = type, portText = defaultPort)
+            }
+        }
+    }
+
+    fun setProxyUsername(user: String) {
+        if (!_proxyState.value.isTesting) {
+            _proxyState.update { it.copy(username = user) }
+        }
+    }
+
+    fun setProxyPassword(pass: String) {
+        if (!_proxyState.value.isTesting) {
+            _proxyState.update { it.copy(password = pass) }
+        }
+    }
+
+    fun setProxyTestUrl(url: String) {
+        if (!_proxyState.value.isTesting) {
+            _proxyState.update { it.copy(testUrl = url) }
+        }
+    }
+
+    fun startProxyTest() {
+        val st = _proxyState.value
+        val host = st.host.trim()
+        val port = st.portText.toIntOrNull()
+        if (host.isEmpty() || port == null || port !in 1..65535) {
+            _proxyState.update {
+                it.copy(result = null, errorMsg = "Enter a valid proxy host and port (1–65535).", isTesting = false)
+            }
+            return
+        }
+        proxyJob?.cancel()
+        _proxyState.update { it.copy(isTesting = true, result = null, errorMsg = null) }
+        proxyJob = appScope.launch {
+            try {
+                val res = webDns.testProxy(
+                    host = host,
+                    port = port,
+                    type = st.proxyType,
+                    username = st.username,
+                    password = st.password,
+                    testUrl = st.testUrl
+                )
+                _proxyState.update { it.copy(result = res, errorMsg = res.errorMsg, isTesting = false) }
+            } finally {
+                _proxyState.update { it.copy(isTesting = false) }
+            }
+        }
+    }
+
+    fun stopProxyTest() {
+        proxyJob?.cancel()
+        proxyJob = null
+        _proxyState.update { it.copy(isTesting = false) }
     }
 
     // --- Speed Test ---

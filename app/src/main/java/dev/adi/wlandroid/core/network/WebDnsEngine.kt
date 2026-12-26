@@ -4,6 +4,9 @@ import android.content.Context
 import dev.adi.wlandroid.core.model.DnsRecordItem
 import dev.adi.wlandroid.core.model.HttpRedirectHop
 import dev.adi.wlandroid.core.model.HttpRedirectResult
+import dev.adi.wlandroid.core.model.ProxyTestResult
+import dev.adi.wlandroid.core.model.ProxyType
+import okhttp3.Credentials
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -17,6 +20,8 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.PasswordAuthentication
+import java.net.Proxy
 import java.net.Socket
 import java.util.concurrent.TimeUnit
 
@@ -513,6 +518,286 @@ class WebDnsEngine(context: Context) {
         )
     }
 
+    suspend fun testProxy(
+        host: String,
+        port: Int,
+        type: ProxyType,
+        username: String = "",
+        password: String = "",
+        testUrl: String = DEFAULT_PROXY_TEST_URL
+    ): ProxyTestResult = withContext(Dispatchers.IO) {
+        val cleanHost = host.trim()
+        val safeUrl = normalizeHttpUrl(testUrl).ifBlank { DEFAULT_PROXY_TEST_URL }
+        val addrLabel = "${type.title.lowercase()}://$cleanHost:$port"
+
+        if (cleanHost.isEmpty() || port !in 1..65535) {
+            return@withContext ProxyTestResult(
+                proxyAddress = addrLabel,
+                proxyType = type,
+                testUrl = safeUrl,
+                errorMsg = "Enter a valid proxy host and port (1–65535)."
+            )
+        }
+
+        // Step 1: TCP reachability & latency to proxy endpoint
+        val tcpStart = System.nanoTime()
+        val tcpOk = runCatching {
+            Socket().use { s ->
+                s.connect(InetSocketAddress(cleanHost, port), 5000)
+            }
+        }
+        val tcpMs = ((System.nanoTime() - tcpStart) / 1_000_000L).coerceAtLeast(1L)
+        if (tcpOk.isFailure) {
+            return@withContext ProxyTestResult(
+                proxyAddress = addrLabel,
+                proxyType = type,
+                testUrl = safeUrl,
+                reachable = false,
+                tcpLatencyMs = null,
+                errorMsg = "Proxy unreachable: ${tcpOk.exceptionOrNull()?.message ?: "connection failed"}"
+            )
+        }
+
+        // Step 2: Execute request via SOCKS4/4a raw handshake or OkHttp HTTP/SOCKS5 proxy
+        var statusCode: Int? = null
+        var bodyStr = ""
+        val reqStart = System.nanoTime()
+        val callOutcome = if (type == ProxyType.SOCKS4) {
+            runCatching {
+                val (code, body) = executeHttpOverSocks4(
+                    proxyHost = cleanHost,
+                    proxyPort = port,
+                    userId = username,
+                    targetUrl = safeUrl
+                )
+                statusCode = code
+                bodyStr = body
+            }
+        } else {
+            val javaProxyType = if (type == ProxyType.SOCKS5) Proxy.Type.SOCKS else Proxy.Type.HTTP
+            val proxyObj = Proxy(javaProxyType, InetSocketAddress(cleanHost, port))
+            val hasAuth = username.isNotBlank() || password.isNotBlank()
+
+            val proxiedClientBuilder = OkHttpClient.Builder()
+                .proxy(proxyObj)
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .followRedirects(true)
+
+            if (type == ProxyType.HTTP && hasAuth) {
+                proxiedClientBuilder.proxyAuthenticator { _, response ->
+                    val cred = Credentials.basic(username, password)
+                    if (response.request.header("Proxy-Authorization") == cred) {
+                        null // Avoid infinite auth retry loop
+                    } else {
+                        response.request.newBuilder()
+                            .header("Proxy-Authorization", cred)
+                            .build()
+                    }
+                }
+            }
+
+            val proxiedClient = proxiedClientBuilder.build()
+            val req = Request.Builder()
+                .url(safeUrl)
+                .get()
+                .header("User-Agent", "WlanDroid/1.0")
+                .build()
+
+            if (type == ProxyType.SOCKS5 && hasAuth) {
+                synchronized(socksAuthLock) {
+                    java.net.Authenticator.setDefault(object : java.net.Authenticator() {
+                        override fun getPasswordAuthentication(): PasswordAuthentication {
+                            return PasswordAuthentication(username, password.toCharArray())
+                        }
+                    })
+                    try {
+                        runCatching {
+                            proxiedClient.newCall(req).execute().use { resp ->
+                                statusCode = resp.code
+                                bodyStr = resp.body?.string()?.take(2048).orEmpty()
+                            }
+                        }
+                    } finally {
+                        java.net.Authenticator.setDefault(null)
+                    }
+                }
+            } else {
+                runCatching {
+                    proxiedClient.newCall(req).execute().use { resp ->
+                        statusCode = resp.code
+                        bodyStr = resp.body?.string()?.take(2048).orEmpty()
+                    }
+                }
+            }
+        }
+        val totalMs = ((System.nanoTime() - reqStart) / 1_000_000L).coerceAtLeast(1L)
+
+        if (callOutcome.isFailure) {
+            return@withContext ProxyTestResult(
+                proxyAddress = addrLabel,
+                proxyType = type,
+                testUrl = safeUrl,
+                reachable = true,
+                working = false,
+                tcpLatencyMs = tcpMs,
+                totalTimeMs = totalMs,
+                httpStatusCode = statusCode,
+                errorMsg = callOutcome.exceptionOrNull()?.message ?: "Request through proxy failed"
+            )
+        }
+
+        val code = statusCode ?: 0
+        val isWorking = code in 200..399
+
+        // Extract exit IP when response is from ipify or plain IPv4/IPv6 body
+        val exitIp = run {
+            val trimmed = bodyStr.trim()
+            val fromJson = if (trimmed.startsWith("{")) {
+                runCatching { JSONObject(trimmed).optString("ip").ifBlank { null } }.getOrNull()
+            } else null
+            fromJson ?: trimmed.takeIf { isIpLiteral(it) }
+        }
+
+        var exitLocation: String? = null
+        var exitIsp: String? = null
+        var anonymityHint: String? = null
+        if (!exitIp.isNullOrBlank() && isWorking) {
+            val geo = runCatching { lookupPublicIpAndGeo(exitIp) }.getOrNull()
+            if (geo != null && !geo.containsKey("Error")) {
+                exitLocation = geo["Location"]?.takeIf { it.isNotBlank() && it != "--" }
+                exitIsp = geo["ISP / Org"]?.takeIf { it.isNotBlank() && it != "--" }
+                    ?: geo["ASN"]?.takeIf { it.isNotBlank() && it != "--" }
+            }
+            val directIp = runCatching {
+                client.newCall(Request.Builder().url(DEFAULT_PROXY_TEST_URL).build()).execute().use { r ->
+                    val b = r.body?.string().orEmpty()
+                    runCatching { JSONObject(b).optString("ip").ifBlank { null } }.getOrNull()
+                }
+            }.getOrNull()
+            anonymityHint = when {
+                directIp.isNullOrBlank() -> null
+                directIp != exitIp -> "Masked (different from direct IP)"
+                else -> "Transparent (matches direct IP)"
+            }
+        }
+
+        ProxyTestResult(
+            proxyAddress = addrLabel,
+            proxyType = type,
+            testUrl = safeUrl,
+            reachable = true,
+            working = isWorking,
+            tcpLatencyMs = tcpMs,
+            totalTimeMs = totalMs,
+            httpStatusCode = code,
+            exitIp = exitIp,
+            exitLocation = exitLocation,
+            exitIsp = exitIsp,
+            anonymityHint = anonymityHint,
+            errorMsg = if (!isWorking) "Proxy returned HTTP $code" else null
+        )
+    }
+
+    private fun executeHttpOverSocks4(
+        proxyHost: String,
+        proxyPort: Int,
+        userId: String,
+        targetUrl: String
+    ): Pair<Int, String> {
+        val uri = java.net.URI(targetUrl)
+        val isHttps = uri.scheme.equals("https", ignoreCase = true)
+        val targetHost = uri.host ?: error("Invalid target URL host")
+        val targetPort = if (uri.port > 0) uri.port else if (isHttps) 443 else 80
+        val rawPath = (uri.rawPath?.ifEmpty { "/" } ?: "/") + (uri.rawQuery?.let { "?$it" } ?: "")
+
+        Socket().use { rawSocket ->
+            rawSocket.soTimeout = 10_000
+            rawSocket.connect(InetSocketAddress(proxyHost, proxyPort), 8_000)
+
+            val out = rawSocket.getOutputStream()
+            val inp = rawSocket.getInputStream()
+
+            // SOCKS4 / SOCKS4a CONNECT request
+            val isIpv4 = Regex("""^\d{1,3}(\.\d{1,3}){3}$""").matches(targetHost)
+            val destIpBytes = if (isIpv4) {
+                InetAddress.getByName(targetHost).address
+            } else {
+                byteArrayOf(0, 0, 0, 1) // SOCKS4a placeholder
+            }
+            val reqBuf = ByteArrayOutputStream()
+            reqBuf.write(0x04) // VN = SOCKS4
+            reqBuf.write(0x01) // CD = CONNECT
+            reqBuf.write((targetPort shr 8) and 0xFF)
+            reqBuf.write(targetPort and 0xFF)
+            reqBuf.write(destIpBytes)
+            reqBuf.write(userId.toByteArray(Charsets.US_ASCII))
+            reqBuf.write(0x00)
+            if (!isIpv4) {
+                reqBuf.write(targetHost.toByteArray(Charsets.US_ASCII))
+                reqBuf.write(0x00)
+            }
+            out.write(reqBuf.toByteArray())
+            out.flush()
+
+            val reply = ByteArray(8)
+            var read = 0
+            while (read < 8) {
+                val n = inp.read(reply, read, 8 - read)
+                if (n <= 0) error("SOCKS4 proxy closed connection during handshake")
+                read += n
+            }
+            if (reply[1] != 0x5A.toByte()) {
+                val reason = when (reply[1].toInt() and 0xFF) {
+                    0x5B -> "request rejected or failed"
+                    0x5C -> "client identd unreachable"
+                    0x5D -> "user ID mismatch"
+                    else -> "code 0x%02X".format(reply[1])
+                }
+                error("SOCKS4 handshake failed ($reason)")
+            }
+
+            val ioSocket = if (isHttps) {
+                val factory = javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory
+                (factory.createSocket(rawSocket, targetHost, targetPort, true) as javax.net.ssl.SSLSocket).apply {
+                    soTimeout = 10_000
+                    startHandshake()
+                }
+            } else {
+                rawSocket
+            }
+
+            ioSocket.use { s ->
+                val httpOut = s.getOutputStream()
+                val reqText = buildString {
+                    append("GET $rawPath HTTP/1.1\r\n")
+                    append("Host: $targetHost\r\n")
+                    append("User-Agent: WlanDroid/1.0\r\n")
+                    append("Accept: */*\r\n")
+                    append("Connection: close\r\n\r\n")
+                }
+                httpOut.write(reqText.toByteArray(Charsets.US_ASCII))
+                httpOut.flush()
+
+                val rawResp = s.getInputStream().readBytes().take(8192).toByteArray()
+                val respText = rawResp.toString(Charsets.UTF_8)
+                val headerEnd = respText.indexOf("\r\n\r\n")
+                val headersPart = if (headerEnd >= 0) respText.substring(0, headerEnd) else respText
+                val bodyPart = if (headerEnd >= 0) respText.substring(headerEnd + 4) else ""
+                val statusLine = headersPart.lineSequence().firstOrNull().orEmpty()
+                val code = Regex("""HTTP/\d\.\d\s+(\d{3})""").find(statusLine)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: error("Invalid HTTP response via SOCKS4: ${statusLine.take(60)}")
+                return code to bodyPart.take(2048)
+            }
+        }
+    }
+
+    private fun isIpLiteral(text: String): Boolean {
+        if (text.length > 45 || text.any { it.isWhitespace() }) return false
+        val ipv4 = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
+        return ipv4.matches(text) || (text.contains(':') && text.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' })
+    }
+
     private fun sanitizeHostOrDomain(raw: String): String {
         val s = raw.trim()
             .removePrefix("https://")
@@ -527,6 +812,71 @@ class WebDnsEngine(context: Context) {
     }
 
     companion object {
+        const val DEFAULT_PROXY_TEST_URL = "https://api.ipify.org?format=json"
+        private val socksAuthLock = Any()
+
+        data class ParsedProxyInput(
+            val type: ProxyType? = null,
+            val host: String = "",
+            val port: Int? = null,
+            val username: String? = null,
+            val password: String? = null
+        )
+
+        fun parseProxyInput(raw: String): ParsedProxyInput {
+            var s = raw.trim()
+            if (s.isEmpty()) return ParsedProxyInput()
+            var detectedType: ProxyType? = null
+            when {
+                s.startsWith("socks4a://", ignoreCase = true) || s.startsWith("socks4://", ignoreCase = true) -> {
+                    detectedType = ProxyType.SOCKS4
+                    s = s.substringAfter("://")
+                }
+                s.startsWith("socks5://", ignoreCase = true) || s.startsWith("socks://", ignoreCase = true) -> {
+                    detectedType = ProxyType.SOCKS5
+                    s = s.substringAfter("://")
+                }
+                s.startsWith("https://", ignoreCase = true) || s.startsWith("http://", ignoreCase = true) -> {
+                    detectedType = ProxyType.HTTP
+                    s = s.substringAfter("://")
+                }
+            }
+            s = s.substringBefore("/")
+            var user: String? = null
+            var pass: String? = null
+            if (s.contains("@")) {
+                val creds = s.substringBefore("@")
+                s = s.substringAfter("@")
+                if (creds.contains(":")) {
+                    user = creds.substringBefore(":")
+                    pass = creds.substringAfter(":")
+                } else {
+                    user = creds
+                }
+            }
+            val hostPart = if (s.startsWith("[") && s.contains("]:")) {
+                s.substringBefore("]:").removePrefix("[")
+            } else if (s.count { it == ':' } == 1) {
+                s.substringBefore(":")
+            } else {
+                s
+            }
+            val portPart = if (s.startsWith("[") && s.contains("]:")) {
+                s.substringAfter("]:").toIntOrNull()?.takeIf { it in 1..65535 }
+            } else if (s.count { it == ':' } == 1) {
+                s.substringAfter(":").toIntOrNull()?.takeIf { it in 1..65535 }
+            } else {
+                null
+            }
+            return ParsedProxyInput(
+                type = detectedType,
+                host = hostPart.trim(),
+                port = portPart,
+                username = user,
+                password = pass
+            )
+        }
+
         fun normalizeHttpUrl(raw: String): String {
             val trimmed = raw.trim()
             if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return ""

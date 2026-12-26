@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AltRoute
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -69,6 +70,7 @@ object ToolRoutes {
     const val OUI = "tool_oui"
     const val SPEED_TEST = "tool_speed"
     const val REDIRECTS = "tool_redirects"
+    const val PROXY = "tool_proxy"
 }
 
 private data class ToolTile(
@@ -110,7 +112,8 @@ fun ToolsHubScreen(
             ToolTile("Subnet Calc", "CIDR & VLSM", Icons.Default.Calculate, ToolRoutes.SUBNET),
             ToolTile("OUI Lookup", "MAC Vendor DB", Icons.Default.Search, ToolRoutes.OUI),
             ToolTile("Speed Test", "Throughput & Rx/Tx", Icons.Default.Speed, ToolRoutes.SPEED_TEST),
-            ToolTile("HTTP Redirects", "Trace 3xx hop chain", Icons.AutoMirrored.Filled.AltRoute, ToolRoutes.REDIRECTS)
+            ToolTile("HTTP Redirects", "Trace 3xx hop chain", Icons.AutoMirrored.Filled.AltRoute, ToolRoutes.REDIRECTS),
+            ToolTile("Proxy Tester", "HTTP & SOCKS5 check", Icons.Default.Hub, ToolRoutes.PROXY)
         )
     }
 

@@ -331,3 +331,25 @@ data class HttpRedirectResult(
     val maxHopsReached: Boolean = false,
     val errorMsg: String? = null
 )
+
+enum class ProxyType(val title: String) {
+    HTTP("HTTP"),
+    SOCKS4("SOCKS4"),
+    SOCKS5("SOCKS5")
+}
+
+data class ProxyTestResult(
+    val proxyAddress: String,
+    val proxyType: ProxyType,
+    val testUrl: String,
+    val reachable: Boolean = false,
+    val working: Boolean = false,
+    val tcpLatencyMs: Long? = null,
+    val totalTimeMs: Long? = null,
+    val httpStatusCode: Int? = null,
+    val exitIp: String? = null,
+    val exitLocation: String? = null,
+    val exitIsp: String? = null,
+    val anonymityHint: String? = null,
+    val errorMsg: String? = null
+)

@@ -3,6 +3,7 @@ package dev.adi.wlandroid
 import dev.adi.wlandroid.core.model.AppSettings
 import dev.adi.wlandroid.core.model.AppThemeMode
 import dev.adi.wlandroid.core.model.PortPreset
+import dev.adi.wlandroid.core.model.ProxyType
 import dev.adi.wlandroid.core.network.DiagnosticsEngine
 import dev.adi.wlandroid.core.network.LanScannerEngine
 import dev.adi.wlandroid.core.network.NetworkInfoProvider
@@ -199,5 +200,25 @@ class NetworkUtilitiesTest {
         assertEquals("n78 (3500 MHz)", n78?.band)
         assertEquals("TDD", n78?.duplex)
         assertEquals(3500.01, n78!!.freqDlMhz, 0.05)
+    }
+
+    @Test
+    fun proxyInputParserExtractsSchemeCredentialsHostAndPort() {
+        val simple = WebDnsEngine.parseProxyInput("192.168.1.5:8080")
+        assertEquals("192.168.1.5", simple.host)
+        assertEquals(8080, simple.port)
+        assertEquals(null, simple.type)
+
+        val socks = WebDnsEngine.parseProxyInput("socks5://alice:secret@proxy.example.com:1080/path")
+        assertEquals(ProxyType.SOCKS5, socks.type)
+        assertEquals("proxy.example.com", socks.host)
+        assertEquals(1080, socks.port)
+        assertEquals("alice", socks.username)
+        assertEquals("secret", socks.password)
+
+        val socks4 = WebDnsEngine.parseProxyInput("socks4://10.0.0.2:1081")
+        assertEquals(ProxyType.SOCKS4, socks4.type)
+        assertEquals("10.0.0.2", socks4.host)
+        assertEquals(1081, socks4.port)
     }
 }

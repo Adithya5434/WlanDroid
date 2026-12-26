@@ -51,6 +51,7 @@ import dev.adi.wlandroid.ui.screens.ArpTableScreen
 import dev.adi.wlandroid.ui.screens.DnsLookupScreen
 import dev.adi.wlandroid.ui.screens.HttpRedirectsScreen
 import dev.adi.wlandroid.ui.screens.OuiLookupScreen
+import dev.adi.wlandroid.ui.screens.ProxyTesterScreen
 import dev.adi.wlandroid.ui.screens.PingScreen
 import dev.adi.wlandroid.ui.screens.ScannerHubScreen
 import dev.adi.wlandroid.ui.screens.SettingsTabScreen
@@ -281,6 +282,9 @@ private fun WlanDroidApp(container: AppContainer) {
             }
             composable(ToolRoutes.REDIRECTS) {
                 HttpRedirectsScreen(container = container, onBack = { navController.popBackStack() })
+            }
+            composable(ToolRoutes.PROXY) {
+                ProxyTesterScreen(container = container, onBack = { navController.popBackStack() })
             }
         }
     }
